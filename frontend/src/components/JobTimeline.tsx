@@ -93,7 +93,7 @@ export function buildJobTimeline(
   for (const draft of job.reminder_drafts) {
     items.push({
       id: draft.id,
-      title: draft.status === 'approved' ? 'Reminder kept in KaamSetu' : 'Reminder draft saved',
+      title: draft.status === 'approved' ? 'Reminder approved' : 'Reminder draft saved',
       detail: formatInr(draft.amount_paise),
     })
   }

@@ -26,7 +26,7 @@ export function isActorMismatch(entry: OutboxEntry, actorRole: Role, actorId: st
   return entry.actorRole !== actorRole || entry.actorId !== actorId
 }
 
-/** Unsent cash confirmations expire on simulated time. The device clock is not used. */
+/** Unsent cash confirmations expire on server time. The device clock is not used. */
 export function isUnsentExpired(entry: OutboxEntry, businessNow: string): boolean {
   if (entry.transmissionAttempted) return false
   return Date.parse(businessNow) >= Date.parse(entry.expiresAt)

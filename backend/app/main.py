@@ -51,8 +51,14 @@ def ready(request: Request):
         pass
     raise ApiError(503, "not_ready", "Demo data is unavailable. Retry after startup.")
 
+@router.get("/time", response_model=responses.Clock)
+def server_time(connection: Connection):
+    return {"mode": "real", "business_now": queries.business_now(connection), "timezone": "Asia/Kolkata"}
+
 @router.get("/demo/clock", response_model=responses.Clock)
 def demo_clock(connection: Connection):
+    if connection.get_execution_options().get("business_clock") is not None:
+        raise ApiError(410, "demo_clock_retired", "Use the server time endpoint.")
     return queries.clock_view(connection)
 
 @router.get("/demo/identities", response_model=responses.Identities)
@@ -81,6 +87,15 @@ def matches(job_id: str, connection: Connection, actor: Actor):
     if job.status != "requested":
         raise queries.conflict()
     return {"items": queries.matching(connection, job, queries.business_now(connection))}
+
+@router.get("/notifications", response_model=responses.Notifications)
+def notifications(connection: Connection, actor: Actor):
+    queries.require_role(actor, Role.customer)
+    table = db.notifications
+    rows = connection.execute(table.select().where(table.c.customer_id == actor.id)
+                              .order_by(table.c.created_at.desc(), table.c.id.desc()).limit(50)).mappings()
+    return {"items": [queries.pick(row, "id", "job_id", "worker_name", "amount_paise", "created_at")
+                      for row in rows]}
 
 @router.get("/earnings", response_model=responses.Earnings)
 def earnings(connection: Connection, actor: Actor, limit: Limit = 20, cursor: str | None = None):
@@ -119,16 +134,16 @@ def cache_headers(request, response):
     profile_path = path.startswith(f"{PREFIX}/workers/") and path.endswith("/profile")
     if profile_path:
         response.headers["Vary"] = "X-Demo-Role, X-Demo-Actor-Id"
-    if (profile_path or path == f"{PREFIX}/demo/clock"
-        or path.startswith(tuple(f"{PREFIX}/{route}" for route in ("jobs", "earnings", "voice", "action-proposals")))
+    if (profile_path or path in (f"{PREFIX}/demo/clock", f"{PREFIX}/time")
+        or path.startswith(tuple(f"{PREFIX}/{route}" for route in ("jobs", "notifications", "earnings", "voice", "action-proposals")))
         or "X-Demo-Role" in request.headers or "X-Demo-Actor-Id" in request.headers):
         response.headers["Cache-Control"] = "no-store"
     return response
 
-def create_app(database_path=None):
+def create_app(database_path=None, *, clock=db.now):
     @asynccontextmanager
     async def lifespan(app):
-        engine = db.make_engine(database_path)
+        engine = db.make_engine(database_path).execution_options(business_clock=clock)
         app.state.engine = engine
         try:
             try:

@@ -15,12 +15,12 @@ export function formatInr(paise: number): string {
 }
 
 /** Parse a rupee string to paise without floating point. Returns null when invalid. */
-export function rupeesToPaise(input: string): number | null {
+export function rupeesToPaise(input: string, allowZero = false): number | null {
   const trimmed = input.trim()
   if (!/^\d{1,7}(\.\d{1,2})?$/.test(trimmed)) return null
   const [whole, fraction = ''] = trimmed.split('.')
   if (whole === undefined) return null
   const paise = Number(whole) * 100 + Number(fraction.padEnd(2, '0'))
-  if (!Number.isSafeInteger(paise) || paise <= 0 || paise > 100_000_000) return null
+  if (!Number.isSafeInteger(paise) || (!allowZero && paise === 0) || paise > 100_000_000) return null
   return paise
 }

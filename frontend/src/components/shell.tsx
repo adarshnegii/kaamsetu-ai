@@ -3,7 +3,6 @@ import { NavLink, useNavigate } from 'react-router-dom'
 import { Briefcase, Home, Plus, RefreshCw, UserRound, Wallet, Wifi, WifiOff } from 'lucide-react'
 import { useApp } from '../context/AppProvider'
 import { cn } from '../lib/cn'
-import { formatBusinessTime } from '../lib/time'
 import { roleLabel } from '../lib/labels'
 import { formatInr } from '../lib/money'
 import { isPendingReceipt, isSyncingReceipt, sumPaise } from '../lib/offline/policy'
@@ -24,7 +23,6 @@ export function AppShell({ children }: { children: ReactNode }) {
       >
         Skip to content
       </a>
-      <ClockBanner />
       <div
         className={cn(
           'mx-auto grid w-full max-w-[1720px] grid-cols-1',
@@ -33,7 +31,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             : 'lg:grid-cols-[280px_minmax(0,1fr)]',
         )}
       >
-        <aside className="bg-navy text-white lg:sticky lg:top-16 lg:col-start-1 lg:row-start-1 lg:max-h-[calc(100dvh-4.5rem)] lg:self-start lg:overflow-y-auto lg:border-r lg:border-white/10">
+        <aside className="bg-navy text-white lg:sticky lg:top-0 lg:col-start-1 lg:row-start-1 lg:max-h-[calc(100dvh-4.5rem)] lg:self-start lg:overflow-y-auto lg:border-r lg:border-white/10">
           <div className="flex items-center gap-3 px-4 py-4">
             <span className="inline-flex shrink-0 rounded-xl bg-white p-1">
               <Mark className="h-10 w-10" />
@@ -58,21 +56,6 @@ export function AppShell({ children }: { children: ReactNode }) {
         {actor ? (
           <VoiceDock collapsed={voiceCollapsed} onCollapsedChange={onCollapsedChange} />
         ) : null}
-      </div>
-    </div>
-  )
-}
-
-function ClockBanner() {
-  const { clock, clockSource } = useApp()
-  const when = clock ? formatBusinessTime(clock.business_now) : 'Unavailable'
-  const qualifier = clockSource === 'cached' ? 'Cached on this phone' : clockSource === 'unavailable' ? 'Unavailable' : 'Live demo clock'
-  return (
-    <div className="sticky top-0 z-40 border-b border-white/10 bg-navy text-paper" data-testid="clock-banner">
-      <div className="mx-auto flex max-w-[1720px] flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-2.5">
-        <p className="text-base font-semibold">Simulated business time</p>
-        <p className="text-base font-semibold text-saffron">{when}</p>
-        <p className="text-base text-paper/85">{qualifier}</p>
       </div>
     </div>
   )
@@ -220,7 +203,7 @@ function ReadyBanner() {
         <div className="flex flex-col gap-3 rounded-2xl border border-clay bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
           <p>
             <span className="font-semibold">KaamSetu is not reachable.</span> {readinessError} The app stays open. Private
-            actions wait until the server is ready. Nothing is being simulated.
+            actions wait until the server is ready.
           </p>
           <Button onClick={retryReady} className="shrink-0">
             <RefreshCw aria-hidden="true" size={18} />

@@ -37,8 +37,8 @@ export function startRecognition(
       const result = event.results[index]
       const alternative = result?.[0]
       if (!result || !alternative) continue
-      if (result.isFinal) finalText += alternative.transcript
-      else interim += alternative.transcript
+      if (result.isFinal) finalText += ` ${alternative.transcript}`
+      else interim += ` ${alternative.transcript}`
     }
     if (interim) handlers.onPartial(`${finalText} ${interim}`.trim())
     if (finalText) handlers.onFinal(finalText.trim())
@@ -94,6 +94,9 @@ export function speak(
   window.speechSynthesis.cancel()
   const utterance = new SpeechSynthesisUtterance(text)
   utterance.lang = recognitionLang(locale)
+  const voices = window.speechSynthesis.getVoices()
+  const preferred = voices.find((voice) => voice.lang.toLowerCase() === utterance.lang.toLowerCase())
+  if (preferred) utterance.voice = preferred
   utterance.onstart = () => hooks.onstart()
   utterance.onend = () => hooks.onend()
   utterance.onerror = () => hooks.onend()

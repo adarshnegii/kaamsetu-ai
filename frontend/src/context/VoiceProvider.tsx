@@ -16,7 +16,7 @@ import { buildInterpretContext, planTranscriptSubmit, type ScreenContext } from 
 import { executeConfirm, executeInterpret, executePrepare } from '../lib/voice/flows'
 import { initialVoiceState, reduceVoice, type VoiceState } from '../lib/voice/machine'
 import { recognitionAvailable, speak, startRecognition, stopSpeaking, type RecognitionSession } from '../lib/voice/speech'
-import type { ActionRequest, ConfirmResponse, Locale } from '../types/api'
+import type { ActionRequest, ConfirmResponse, CreateJobPayload, Locale, ProfileInput } from '../types/api'
 import { useApp } from './AppProvider'
 
 type VoiceContextValue = {
@@ -25,6 +25,7 @@ type VoiceContextValue = {
   setLocale: (locale: Locale) => void
   setScreen: (screen: ScreenContext) => void
   startListening: () => void
+  startOnboarding: () => void
   stopListening: () => void
   stopSpeaking: () => void
   submitTranscript: () => Promise<void>
@@ -41,24 +42,22 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<VoiceState>(initialVoiceState)
   const stateRef = useRef(state)
   stateRef.current = state
+  const speechGeneration = useRef(0)
   const recognitionRef = useRef<RecognitionSession | null>(null)
   const confirmKeyRef = useRef<{ proposalId: string; key: string } | null>(null)
   const confirmRetryRef = useRef(false)
   const prepareRef = useRef<{ fingerprint: string; key: string; retry: boolean } | null>(null)
   const listenersRef = useRef(new Set<(response: ConfirmResponse) => void>())
   const confirmFlight = useRef(createSingleFlight())
-  const seenEpoch = useRef<number | null>(null)
+  const [seenEpoch, setSeenEpoch] = useState(app.actorEpoch)
 
-  if (seenEpoch.current !== app.actorEpoch) {
-    const previous = seenEpoch.current
-    seenEpoch.current = app.actorEpoch
-    if (previous !== null) {
-      confirmKeyRef.current = null
-      confirmRetryRef.current = false
-      prepareRef.current = null
-      confirmFlight.current = createSingleFlight()
-      setState((current) => reduceVoice(current, { type: 'clear' }))
-    }
+  if (seenEpoch !== app.actorEpoch) {
+    setSeenEpoch(app.actorEpoch)
+    confirmKeyRef.current = null
+    confirmRetryRef.current = false
+    prepareRef.current = null
+    confirmFlight.current = createSingleFlight()
+    setState((current) => reduceVoice(current, { type: 'clear' }))
   }
 
   const dispatch = useCallback((event: Parameters<typeof reduceVoice>[1]) => {
@@ -66,6 +65,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const haltSpeech = useCallback(() => {
+    speechGeneration.current += 1
     recognitionRef.current?.stop()
     recognitionRef.current = null
     stopSpeaking()
@@ -82,9 +82,10 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
   const announce = useCallback(
     (text: string) => {
       if (!text.trim()) return
+      const token = ++speechGeneration.current
       speak(text, stateRef.current.locale, {
-        onstart: () => dispatch({ type: 'speaking' }),
-        onend: () => dispatch({ type: 'speak-stop' }),
+        onstart: () => { if (speechGeneration.current === token) dispatch({ type: 'speaking' }) },
+        onend: () => { if (speechGeneration.current === token) dispatch({ type: 'speak-stop' }) },
       })
     },
     [dispatch],
@@ -117,10 +118,13 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
     const epoch = app.getActorEpoch()
     const isCurrent = () => app.isActorCurrent(epoch, actor)
     setState((currentState) => (isCurrent() ? reduceVoice(currentState, { type: 'processing' }) : currentState))
+    const editingProfile = current.screen.intent === 'publish_profile' && current.proposal?.kind === 'publish_profile'
+    const editingRequest = current.screen.intent === 'create_job' && current.proposal?.kind === 'create_job'
     const context = buildInterpretContext({
       screen: current.screen,
-      followUp: current.followUp,
-      profileInput: current.profileInput,
+      followUp: current.followUp || editingProfile || editingRequest,
+      profileInput: editingProfile ? current.proposal?.payload as ProfileInput : current.profileInput,
+      requestInput: editingRequest ? current.proposal?.payload as CreateJobPayload : current.requestInput,
       proposalId: current.proposal?.id ?? null,
     })
     const fingerprint = JSON.stringify({ text: plan.text, context, locale: current.locale })
@@ -266,6 +270,16 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       },
       setLocale: (locale) => dispatch({ type: 'locale', locale }),
       setScreen,
+      startOnboarding: () => {
+        haltSpeech()
+        const locale = stateRef.current.locale
+        const prompt = locale === 'hi-IN' ? 'आपका नाम क्या है?' :
+          locale === 'hi-Latn' ? 'Aapka naam kya hai?' : 'What name should appear on your profile?'
+        dispatch({ type: 'transcript', transcript: '' })
+        dispatch({ type: 'clarification', field: 'display_name', prompt, profileInput: null })
+        announce(prompt)
+        document.querySelector<HTMLTextAreaElement>('[data-testid="voice-transcript"]')?.focus()
+      },
       startListening: () => {
         if (!app.online) {
           dispatch({
@@ -283,20 +297,31 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
         }
         haltSpeech()
         dispatch({ type: 'listening' })
+        const token = speechGeneration.current
+        const epoch = app.getActorEpoch()
+        const actor = snapshotActor(app.actor)
+        const current = () => actor && app.isActorCurrent(epoch, actor) && speechGeneration.current === token
         const session = startRecognition(stateRef.current.locale, {
-          onPartial: (transcript) => dispatch({ type: 'transcript', transcript }),
-          onFinal: (transcript) => dispatch({ type: 'transcript', transcript }),
-          onError: (message) => dispatch({ type: 'error', message }),
-          onEnd: () => dispatch({ type: 'listen-stop' }),
+          onPartial: (transcript) => { if (current()) dispatch({ type: 'transcript', transcript }) },
+          onFinal: (transcript) => { if (current()) dispatch({ type: 'transcript', transcript }) },
+          onError: (message) => { if (current()) dispatch({ type: 'error', message }) },
+          onEnd: () => {
+            if (current()) {
+              recognitionRef.current = null
+              dispatch({ type: 'listen-stop' })
+            }
+          },
         })
         recognitionRef.current = session
       },
       stopListening: () => {
+        speechGeneration.current += 1
         recognitionRef.current?.stop()
         recognitionRef.current = null
         dispatch({ type: 'listen-stop' })
       },
       stopSpeaking: () => {
+        speechGeneration.current += 1
         stopSpeaking()
         dispatch({ type: 'speak-stop' })
       },
@@ -311,7 +336,7 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       prepare,
       onCommitted,
     }),
-    [app.online, confirmProposal, dispatch, haltSpeech, onCommitted, prepare, setScreen, state, submitTranscript],
+    [announce, app, confirmProposal, dispatch, haltSpeech, onCommitted, prepare, setScreen, state, submitTranscript],
   )
 
   return <VoiceContext.Provider value={value}>{children}</VoiceContext.Provider>

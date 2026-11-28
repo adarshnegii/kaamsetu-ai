@@ -14,10 +14,6 @@ export async function confirm(page: Page): Promise<void> {
   await page.getByRole('button', { name: /^Confirm:/ }).click()
 }
 
-export async function expectBanner(page: Page, pattern: RegExp): Promise<void> {
-  await expect(page.getByTestId('clock-banner')).toContainText(pattern)
-}
-
 export async function openKitchenJob(page: Page): Promise<void> {
   await page.getByRole('link', { name: /Kitchen pipe repair/ }).click()
   await expect(page.getByRole('heading', { name: 'Kitchen pipe repair' })).toBeVisible()

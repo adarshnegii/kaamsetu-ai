@@ -57,7 +57,7 @@ class Client:
 
 @pytest.fixture
 def api(tmp_path):
-    with TestClient(create_app(tmp_path / "demo.sqlite3")) as client:
+    with TestClient(create_app(tmp_path / "demo.sqlite3", clock=None)) as client:
         yield Client(client)
 
 def proposal(result, kind, payload):
@@ -119,7 +119,7 @@ def complete(api):
 
 def test_golden_journey_and_all_normative_fixtures(tmp_path):
     path = tmp_path / "persistent.sqlite3"
-    with TestClient(create_app(path)) as client:
+    with TestClient(create_app(path, clock=None)) as client:
         api = Client(client)
         first = api.voice(SURESH, "Main Suresh hoon, Koramangala mein plumber hoon, aath saal ka experience hai, visit charge teen sau rupaye.",
                           "clarification", intent="publish_profile")
@@ -199,7 +199,7 @@ def test_golden_journey_and_all_normative_fixtures(tmp_path):
         assert customer_view["transactions"] == customer_view["reminder_drafts"] == []
         assert customer_view["outstanding_paise"] is None
 
-    with TestClient(create_app(path)) as client:
+    with TestClient(create_app(path, clock=None)) as client:
         api = Client(client)
         assert api.get("/demo/clock")["business_now"] == START
         assert api.get("/workers/worker_suresh/profile") == public
@@ -308,7 +308,7 @@ def test_canonical_idempotency_and_strict_validation(api):
     replay = api.client.post(endpoint, headers={**headers, "Idempotency-Key": key},
                              json={"payload": dict(reversed(list(REQUEST.items()))), "kind": "create_job"})
     assert replay.content == original.content
-    different = api.client.post(endpoint, headers=headers, json={**body, "payload": {**REQUEST, "description": "Other"}})
+    different = api.client.post(endpoint, headers=headers, json={**body, "payload": {**REQUEST, "description": "Other repair"}})
     assert different.status_code == 409 and different.json()["error"]["code"] == "idempotency_conflict"
     assert api.post("/voice/interpret", MEERA, {"text": "Hello", "locale": "en-IN"}, 409, key)["error"]["code"] == "idempotency_conflict"
     assert api.post("/voice/interpret", SURESH, {"text": "Hello", "locale": "en-IN"}, 200, key)["type"] == "clarification"

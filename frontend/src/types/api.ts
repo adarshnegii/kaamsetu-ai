@@ -51,7 +51,7 @@ export type Identity = {
 export type IdentityList = { items: Identity[] }
 
 export type Clock = {
-  mode: 'simulated'
+  mode: 'real' | 'simulated'
   business_now: string
   timezone: string
 }
@@ -97,8 +97,9 @@ export type CreateJobPayload = {
   description: string
   profession: Profession
   service_area: Locality
-  requested_start_at: string
-  requested_end_at: string
+  requested_start_at?: string
+  requested_end_at?: string
+  schedule_mode?: 'immediate' | 'scheduled'
 }
 
 export type Quotation = {
@@ -223,6 +224,7 @@ export type InterpretContext = {
   pending_proposal_id?: string
   intent?: VoiceIntent
   profile_input?: ProfileInput
+  request_input?: Partial<CreateJobPayload>
 }
 
 export type InterpretRequest = {
@@ -273,3 +275,7 @@ export type ErrorEnvelope = {
 
 export const DEMO_ACTOR_STORAGE_KEY = 'kaamsetu.demoActor'
 export const API_BASE = '/api/v1'
+
+export type Notifications = {
+  items: { id: string; job_id: string; worker_name: string; amount_paise: number; created_at: string }[]
+}

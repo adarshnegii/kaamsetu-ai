@@ -7,7 +7,7 @@ import { localityLabel, professionLabel } from '../lib/labels'
 import { formatInr, rupeesToPaise } from '../lib/money'
 import { canCacheProfile } from '../lib/sanitize'
 import { writePublicProfile } from '../lib/offline/db'
-import { formatWindow, slotOnRequestedDay } from '../lib/time'
+import { formatWindow, kolkataInputs, scheduledInstant } from '../lib/time'
 import {
   LOCALITIES,
   PROFESSIONS,
@@ -25,7 +25,9 @@ type ProfileForm = {
   base_area: Locality
   visit_fee: string
   service_areas: Locality[]
+  startDate: string
   start: string
+  endDate: string
   end: string
 }
 
@@ -79,10 +81,23 @@ function OnboardingBody({
       base_area: 'koramangala',
       visit_fee: '',
       service_areas: [],
-      start: '17:00',
-      end: '20:00',
+      startDate: '',
+      start: '',
+      endDate: '',
+      end: '',
     })
   }, [actor, form])
+
+  useEffect(() => {
+    if (!clock) return
+    setForm((previous) => {
+      if (!previous || previous.startDate || previous.endDate) return previous
+      const now = Date.parse(clock.business_now)
+      const start = kolkataInputs(new Date(now).toISOString())
+      const end = kolkataInputs(new Date(now + 3 * 60 * 60_000).toISOString())
+      return { ...previous, startDate: start.date, start: start.time, endDate: end.date, end: end.time }
+    })
+  }, [actor, clock])
 
   if (!actor || !form) return <LoadingBlock label="Loading profile…" />
   if (readiness !== 'ready') return <LoadingBlock label="Waiting for KaamSetu…" />
@@ -112,6 +127,10 @@ function OnboardingBody({
         Example: Main Suresh hoon, Koramangala mein plumber hoon, aath saal ka experience hai, visit charge teen sau
         rupaye.
       </p>
+      <div>
+        <Button variant="accent" onClick={voice.startOnboarding}>Start voice onboarding</Button>
+        <p className="mt-2">Answer one question at a time in the voice assistant, or introduce yourself in one message.</p>
+      </div>
       {heard ? (
         <Card>
           <h2 className="text-xl font-semibold">Heard so far</h2>
@@ -198,19 +217,19 @@ function OnboardingBody({
             </div>
           </fieldset>
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Available from">
+            <Field label="Availability start date (IST)">
+              <TextInput type="date" value={form.startDate} onChange={(event) => setForm({ ...form, startDate: event.target.value })} />
+            </Field>
+            <Field label="Available from (IST)">
               <TextInput type="time" value={form.start} onChange={(event) => setForm({ ...form, start: event.target.value })} />
             </Field>
-            <Field label="Available until">
+            <Field label="Availability end date (IST)">
+              <TextInput type="date" value={form.endDate} onChange={(event) => setForm({ ...form, endDate: event.target.value })} />
+            </Field>
+            <Field label="Available until (IST)">
               <TextInput type="time" value={form.end} onChange={(event) => setForm({ ...form, end: event.target.value })} />
             </Field>
           </div>
-          <Button
-            variant="quiet"
-            onClick={() => setForm({ ...form, start: '17:00', end: '20:00' })}
-          >
-            Use today, 5 PM to 8 PM
-          </Button>
           {error ? <Notice tone="warn">{error}</Notice> : null}
           <Button type="submit">Review and prepare publication</Button>
         </form>
@@ -224,19 +243,19 @@ function buildPublish(
   businessNow: string | null,
 ): { ok: true; payload: PublishProfilePayload } | { ok: false; message: string } {
   const name = form.display_name.trim()
-  if (name.length < 1 || name.length > 80) return { ok: false, message: 'Enter a name between 1 and 80 characters.' }
+  if ([...name].length < 1 || [...name].length > 80) return { ok: false, message: 'Enter a name between 1 and 80 characters.' }
   if (!/^\d+$/.test(form.experience_years.trim())) return { ok: false, message: 'Enter whole years of experience from 0 to 80.' }
   const years = Number(form.experience_years)
   if (!Number.isInteger(years) || years < 0 || years > 80) return { ok: false, message: 'Enter whole years of experience from 0 to 80.' }
-  const fee = rupeesToPaise(form.visit_fee)
+  const fee = rupeesToPaise(form.visit_fee, true)
   if (fee === null) return { ok: false, message: 'Enter a visit charge in rupees, such as 300.' }
   if (form.service_areas.length === 0) return { ok: false, message: 'Choose at least one service area.' }
-  if (!businessNow) return { ok: false, message: 'Simulated business time is unavailable, so availability cannot be checked yet.' }
-  const start = slotOnRequestedDay(businessNow, form.start)
-  const end = slotOnRequestedDay(businessNow, form.end)
+  if (!businessNow) return { ok: false, message: 'Server time is unavailable. Reconnect to check availability.' }
+  const start = scheduledInstant(form.startDate, form.start)
+  const end = scheduledInstant(form.endDate, form.end)
   if (!start || !end) return { ok: false, message: 'Enter a start and end time.' }
   if (Date.parse(end) <= Date.parse(start)) return { ok: false, message: 'Availability must end after it starts.' }
-  if (Date.parse(end) <= Date.parse(businessNow)) return { ok: false, message: 'Availability must end after the demo clock.' }
+  if (Date.parse(end) <= Date.parse(businessNow)) return { ok: false, message: 'Availability must end in the future.' }
   return {
     ok: true,
     payload: {

@@ -1,4 +1,4 @@
-import type { InterpretContext, JobDetail, ProfileInput, Proposal, Role, VoiceIntent } from '../../types/api'
+import type { CreateJobPayload, InterpretContext, JobDetail, ProfileInput, Proposal, Role, VoiceIntent } from '../../types/api'
 
 export type ScreenContext = {
   intent?: VoiceIntent
@@ -15,12 +15,14 @@ export function buildInterpretContext(input: {
   screen: ScreenContext
   followUp: boolean
   profileInput: ProfileInput | null
+  requestInput?: Partial<CreateJobPayload> | null
   proposalId: string | null
 }): InterpretContext {
   const context: InterpretContext = {}
   if (input.screen.intent) context.intent = input.screen.intent
   if (input.screen.jobId) context.job_id = input.screen.jobId
   if (input.followUp) {
+    if (input.screen.intent === 'create_job' && input.requestInput) context.request_input = input.requestInput
     if (input.profileInput && Object.keys(input.profileInput).length > 0) {
       context.profile_input = input.profileInput
     }
@@ -54,14 +56,13 @@ export function activeProposalId(proposal: Proposal | null): string | null {
 const JOB_REQUEST_FIELDS = new Set(['description', 'service_area', 'requested_start_at', 'requested_end_at'])
 
 export const JOB_FORM_GUIDANCE =
-  'Voice cannot keep the rest of an unfinished job request. Complete the description, trade, area, and time in the request form. Nothing has been booked.'
+  'Open the customer workspace for guided questions or complete the request form there.'
 
 /**
- * The interpret contract can continue a profile through `profile_input`.
- * It has no field for a partial create-job payload, so those clarifications go to the form.
+ * Guided screens retain partial input. Elsewhere use the customer form for recovery.
  */
 export function continuationGuidance(field: string, intent: VoiceIntent | undefined): string | null {
-  if (intent === 'publish_profile') return null
-  if (intent === 'create_job' || JOB_REQUEST_FIELDS.has(field)) return JOB_FORM_GUIDANCE
+  if (intent === 'publish_profile' || intent === 'create_job') return null
+  if (JOB_REQUEST_FIELDS.has(field)) return JOB_FORM_GUIDANCE
   return null
 }

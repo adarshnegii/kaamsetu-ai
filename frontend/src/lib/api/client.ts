@@ -1,3 +1,4 @@
+import type { Notifications } from '../../types/api'
 import { snapshotActor, type ActorSnapshot } from '../actor'
 import {
   ACTION_KINDS,
@@ -78,7 +79,7 @@ export class KaamSetuClient {
   }
 
   clock(): Promise<Clock> {
-    return this.request('/demo/clock', { auth: 'public' })
+    return this.request('/time', { auth: 'public' })
   }
 
   identities(): Promise<IdentityList> {
@@ -99,6 +100,10 @@ export class KaamSetuClient {
 
   matches(jobId: string): Promise<MatchList> {
     return this.request(`/jobs/${encodeURIComponent(jobId)}/matches`, { auth: 'private' })
+  }
+
+  notifications(actor?: ActorSnapshot): Promise<Notifications> {
+    return this.request('/notifications', { auth: 'private', actor })
   }
 
   earnings(cursor?: string, actor?: ActorSnapshot): Promise<Earnings> {

@@ -37,9 +37,9 @@ export function VoiceDock({
   const collapsedRef = useRef(collapsed)
   collapsedRef.current = collapsed
   useEffect(() => {
-    if (!proposalId) return
+    if (!proposalId && !state.clarification) return
     if (collapsedRef.current) onCollapsedChange(false)
-  }, [onCollapsedChange, proposalId])
+  }, [onCollapsedChange, proposalId, state.clarification])
   useEffect(() => {
     if (proposalId && !collapsed) fieldRef.current?.focus()
   }, [collapsed, proposalId])
@@ -64,7 +64,7 @@ export function VoiceDock({
         'z-30 border-line bg-surface',
         'max-xl:fixed max-xl:inset-x-0 max-xl:bottom-0 max-xl:border-t-4 max-xl:border-t-saffron max-xl:shadow-panel',
         !collapsed && 'max-xl:max-h-[min(24rem,56dvh)] max-xl:overflow-y-auto',
-        'min-w-0 xl:sticky xl:top-16 xl:col-start-3 xl:row-start-1 xl:max-h-[calc(100dvh-4.5rem)] xl:self-start xl:overflow-y-auto xl:border-l-4 xl:border-l-saffron',
+        'min-w-0 xl:sticky xl:top-0 xl:col-start-3 xl:row-start-1 xl:max-h-[calc(100dvh-4.5rem)] xl:self-start xl:overflow-y-auto xl:border-l-4 xl:border-l-saffron',
       )}
     >
       <div className="sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="voice-live">

@@ -43,7 +43,7 @@ class Stamp(Model):
     @field_validator("*", mode="before")
     @classmethod
     def timestamps(cls, value, info):
-        if info.field_name.endswith("_at"):
+        if value is not None and info.field_name.endswith("_at"):
             if not isinstance(value, str) or not re.fullmatch(
                 r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z", value
             ):
@@ -93,12 +93,20 @@ class PublishProfile(ProfileInput):
     service_areas: list[Area]
     availability: list[Window]
 
-class CreateJob(Stamp):
-    description: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+JobDescription = Annotated[str, StringConstraints(strip_whitespace=True, min_length=10, max_length=500)]
+
+class CreateJobInput(Stamp):
+    description: JobDescription | None = None
+    profession: Profession | None = None
+    service_area: Area | None = None
+    requested_start_at: str | None = None
+    requested_end_at: str | None = None
+    schedule_mode: Literal["scheduled", "immediate"] = "scheduled"
+
+class CreateJob(CreateJobInput):
+    description: JobDescription
     profession: Profession
     service_area: Area
-    requested_start_at: str
-    requested_end_at: str
 
 class JobTarget(Model):
     job_id: ID
@@ -153,6 +161,7 @@ class VoiceContext(Model):
     pending_proposal_id: ID | None = None
     intent: VoiceIntent | None = None
     profile_input: ProfileInput | None = None
+    request_input: CreateJobInput | None = None
 
 class VoiceRequest(Model):
     text: Annotated[str, StringConstraints(min_length=1, max_length=1000)]

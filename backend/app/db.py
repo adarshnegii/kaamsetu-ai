@@ -103,6 +103,13 @@ drafts = table(
     "reminder_drafts", fk("job_id", "jobs.id"), fk("worker_id", "workers.id"), money("amount_paise", positive=True),
     string("text"), enum("status", ("draft", "approved")), string("approved_at", nullable=True), number("job_version"),
 )
+notifications = table(
+    "customer_notifications", fk("customer_id", "customers.id"), fk("job_id", "jobs.id"),
+    fk("worker_id", "workers.id"), fk("draft_id", "reminder_drafts.id"),
+    string("worker_name"), money("amount_paise", positive=True), number("ledger_revision", low=0),
+    UniqueConstraint("draft_id"), UniqueConstraint("job_id", "ledger_revision"),
+)
+Index("ix_customer_notifications", notifications.c.customer_id, notifications.c.created_at)
 clock = table("demo_clock", string("business_now"), CheckConstraint("id = 'demo_clock'"), updated=True)
 proposals = table(
     "action_proposals", enum("actor_role", Role), string("actor_id"), enum("kind", Kind),
@@ -190,9 +197,18 @@ def initialize(engine):
             "CREATE TRIGGER IF NOT EXISTS ledger_no_delete BEFORE DELETE ON transactions "
             "BEGIN SELECT RAISE(ABORT, 'Ledger is append-only'); END"
         )
-        seed(connection, clock, CLOCK_ID, business_now=SEED_NOW)
+        clock_provider = connection.get_execution_options().get("business_clock")
+        if clock_provider is None:
+            seed(connection, clock, CLOCK_ID, business_now=SEED_NOW)
+            seed_start, seed_end = SEED_START, SEED_END
+        else:
+            anchor = instant(clock_provider())
+            seed_start, seed_end = stamp(anchor + timedelta(minutes=15)), stamp(anchor + 3 * HOUR)
         seed(connection, workers, "worker_suresh", display_name="Suresh", status="draft", contact="demo-worker-contact")
         seed(connection, customers, "customer_meera", display_name="Meera", contact="demo-customer-contact")
+        for identifier, role, name in IDENTITIES:
+            if role == Role.customer and identifier != "customer_meera":
+                seed(connection, customers, identifier, display_name=name)
         for identifier, name, profession, experience, area, fee in (
             ("worker_asha", "Asha", "plumber", 5, "hsr_layout", 25000),
             ("worker_ravi", "Ravi", "electrician", 6, "indiranagar", 20000),
@@ -201,21 +217,30 @@ def initialize(engine):
                     profession=profession, experience_years=experience, base_area=area, visit_fee_paise=fee):
                 insert(connection, areas, worker_id=identifier, area=area)
                 insert(connection, availability, id=f"{identifier}_window", worker_id=identifier,
-                       starts_at=SEED_START, ends_at=SEED_END)
+                       starts_at=seed_start, ends_at=seed_end)
         for identifier, description, profession, area in (
             ("seed_job_tap", "Leaking bathroom tap", "plumber", "hsr_layout"),
             ("seed_job_switch", "Replace kitchen switch", "electrician", "indiranagar"),
         ):
             seed(connection, jobs, identifier, customer_id="customer_meera", description=description,
                  profession=profession, service_area=area,
-                 requested_start_at=SEED_START, requested_end_at=SEED_END, status="requested")
+                 requested_start_at=seed_start, requested_end_at=seed_end, status="requested")
+        if clock_provider is not None:
+            start, end = stamp(anchor - 2 * HOUR), stamp(anchor - HOUR)
+            job_id, quote_id = "seed_booked_repair", "seed_booked_quote"
+            if seed(connection, jobs, job_id, customer_id="customer_meera", worker_id="worker_asha",
+                    description="Demo booking · Bathroom tap repair", profession="plumber",
+                    service_area="hsr_layout", requested_start_at=start, requested_end_at=end,
+                    slot_start_at=start, slot_end_at=end, visit_fee_paise=25000, status="booked"):
+                insert(connection, quotations, id=quote_id, job_id=job_id, revision=1,
+                       proposed_by_role="worker", amount_paise=60000, status="accepted", accepted_at=start)
+                update(connection, jobs, job_id, accepted_quotation_id=quote_id)
 
 def readiness(connection):
     for table in metadata.tables.values():
         connection.execute(table.select().limit(1)).first()
     return (
-        one(connection, clock, id=CLOCK_ID)
-        and all(one(connection, workers if role == Role.worker else customers, id=identifier)
+        all(one(connection, workers if role == Role.worker else customers, id=identifier)
                 for identifier, role, _ in IDENTITIES)
         and all(one(connection, jobs, id=identifier) for identifier in ("seed_job_tap", "seed_job_switch"))
     )

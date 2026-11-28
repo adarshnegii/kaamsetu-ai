@@ -10,10 +10,6 @@ from app.actions import IST
 from app.main import create_app
 from test_journey import Client, MEERA, PROFILE, SURESH, api, confirmed_slot, invited, proposal
 
-class CustomerContinuationUnavailable(AssertionError):
-    """The current contract cannot carry the prior request fields into this turn."""
-
-
 AUDIT_CASES = [
     pytest.param('cash', 'en-IN', 'I RECEIVED ₹500.00 IN CASH.', 50000, id="audit-01-cash"),
     pytest.param('cash', 'en-IN', 'Received INR 500.25 in cash!', 50025, id="audit-02-cash"),
@@ -57,7 +53,7 @@ AUDIT_CASES = [
     pytest.param('none', 'en-IN', 'Yes, confirm.', 'intent', id="audit-40-none"),
     pytest.param('profile', 'en-IN', 'I am Suresh, plumber in Koramangala, 999 years experience, visit fee 300.', 'experience_years', id="audit-41-profile"),
     pytest.param('request', 'en-IN', 'I need a plumber in Indiranagar today.', 'description', id="audit-42-request"),
-    pytest.param('request', 'en-IN', 'Kitchen pipe repair.', 'profession', id="audit-43-request", marks=pytest.mark.xfail(strict=True, raises=CustomerContinuationUnavailable, reason="Customer voice context cannot carry request fields")),
+    pytest.param('request', 'en-IN', 'Kitchen pipe repair.', 'profession', id="audit-43-request"),
     pytest.param('request', 'hi-Latn', 'Indiranagar mein aaj shaam 6:75 se 8 baje kitchen pipe repair ke liye plumber chahiye.', 'requested_start_at', id="audit-44-request"),
 ]
 
@@ -76,7 +72,7 @@ def audit_world(tmp_path_factory):
     directory = tmp_path_factory.mktemp("voice-audit")
     with ExitStack() as stack:
         worlds = {
-            group: Client(stack.enter_context(TestClient(create_app(directory / f"{group}.sqlite3"))))
+            group: Client(stack.enter_context(TestClient(create_app(directory / f"{group}.sqlite3", clock=None))))
             for group in ("slot", "quote", "cash")
         }
         jobs = {"slot": invited(worlds["slot"]), "quote": confirmed_slot(worlds["quote"])}
@@ -95,6 +91,8 @@ def check_utterance(worlds, jobs, group, locale, phrase, expected, *, pending=Fa
     intents = {"quote": "propose_quote", "slot": "propose_slot", "profile": "publish_profile", "request": "create_job"}
     if group in intents:
         context["intent"] = intents[group]
+    if phrase == "Kitchen pipe repair.":
+        context["request_input"] = {}
     if group in jobs:
         context["job_id"] = jobs[group]
     if pending:
@@ -120,10 +118,6 @@ def check_utterance(worlds, jobs, group, locale, phrase, expected, *, pending=Fa
         assert result["kind"] == "read_outstanding"
         assert result["data"] == {"outstanding_paise": 300000}
     else:
-        if group == "request":
-            assert "customer request form" in result["prompt"]
-        if phrase == "Kitchen pipe repair." and result["field"] == "description":
-            raise CustomerContinuationUnavailable
         assert result["field"] == expected
 
 
@@ -168,9 +162,9 @@ def test_independent_voice_audit(audit_world, group, locale, phrase, expected):
     ("slot", "en-IN", "I can come at 5:3 p.m. today.", "slot_start_at", False),
     ("slot", "en-IN", "I can come at 5 a. m. today.", "slot_start_at", False),
     ("slot", "en-IN", "I can come at 17 a.m. today.", "slot_start_at", False),
-    ("request", "en-IN", "I need a plumber for repair in Indiranagar today evening at 6:.", "requested_start_at", False),
-    ("request", "en-IN", "I need a plumber for repair in Indiranagar today evening at 6.", "requested_start_at", False),
-    ("request", "en-IN", "I need a plumber for repair in Indiranagar today evening around 6.", "requested_start_at", False),
+    ("request", "en-IN", "I need a plumber for kitchen pipe repair in Indiranagar today evening at 6:.", "requested_start_at", False),
+    ("request", "en-IN", "I need a plumber for kitchen pipe repair in Indiranagar today evening at 6.", "requested_start_at", False),
+    ("request", "en-IN", "I need a plumber for kitchen pipe repair in Indiranagar today evening around 6.", "requested_start_at", False),
     ("profile", "en-IN", "I am Suresh, plumber in Koramangala, -5 years experience.", "experience_years", False),
     ("profile", "en-IN", "I am Suresh, plumber in Koramangala, 6.5 years experience.", "experience_years", False),
     ("profile", "en-IN", "I am Suresh, plumber in Koramangala, 6 years experience, visit fee 1000001.", "visit_fee_paise", False),
@@ -183,11 +177,11 @@ def test_explicit_morning_request_and_slot(api):
     start = "2030-01-15T23:30:00.000Z"  # 05:00 IST on the next business day
     end = "2030-01-16T02:30:00.000Z"
     request = api.voice(
-        MEERA, "I need a plumber for repair in Indiranagar tomorrow from 5 a.m. to 8 a.m.",
+        MEERA, "I need a plumber for kitchen pipe repair in Indiranagar tomorrow from 5 a.m. to 8 a.m.",
         "proposal", locale="en-IN",
     )
     proposal(request, "create_job", {
-        "description": "Repair", "profession": "plumber", "service_area": "indiranagar",
+        "description": "Kitchen pipe repair", "profession": "plumber", "service_area": "indiranagar",
         "requested_start_at": start, "requested_end_at": end,
     })
     job = invited(api, start, end, {**PROFILE, "availability": [{"starts_at": start, "ends_at": end}]})

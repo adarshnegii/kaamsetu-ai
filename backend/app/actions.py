@@ -6,7 +6,7 @@ from sqlalchemy.engine import Connection, RowMapping
 
 from . import db
 from .queries import (
-    Actor, business_now, clock_view, conflict, inr, invalid, ledger, matching, missing,
+    Actor, ApiError, business_now, clock_view, conflict, inr, invalid, ledger, matching, missing,
     owned_job, related, require_role, validate_slot,
 )
 from .schemas import Kind, PAYLOADS, Role
@@ -91,20 +91,27 @@ def publish_profile(action, payload):
 
 @handles(Kind.create_job)
 def create_job(action, payload):
-    if payload.requested_start_at <= action.time:
-        raise invalid("payload.requested_start_at", "Choose a start after simulated business time.")
-    if db.instant(payload.requested_end_at) - db.instant(payload.requested_start_at) < db.HOUR:
+    start, end = payload.requested_start_at, payload.requested_end_at
+    if payload.schedule_mode == "immediate":
+        if start is not None or end is not None:
+            raise invalid("payload.schedule_mode", "Immediate requests use the next three hours from confirmation.")
+        start, end = action.time, db.stamp(db.instant(action.time) + 3 * db.HOUR)
+    elif start is None or start <= action.time:
+        raise invalid("payload.requested_start_at", "Choose a start date and time in the future (IST).")
+    if end is None or db.instant(end) - db.instant(start) < db.HOUR:
         raise invalid("payload.requested_end_at", "Allow at least 60 minutes.")
 
     def execute():
         identifier = db.new_id("job")
         db.insert(action.connection, db.jobs, id=identifier, status="requested",
-                  customer_id=action.actor.id, **payload.model_dump(mode="json"))
+                  customer_id=action.actor.id, description=payload.description, profession=payload.profession,
+                  service_area=payload.service_area, requested_start_at=start, requested_end_at=end)
         return dict(job_id=identifier, status="requested", version=1)
 
+    timing = ("within three hours of confirmation" if payload.schedule_mode == "immediate"
+              else f"from {readback_slot(start)} to {readback_slot(end)}")
     return PreparedAction(
-        f"Request a {payload.profession} for {payload.description} in {payload.service_area} from "
-        f"{readback_slot(payload.requested_start_at)} to {readback_slot(payload.requested_end_at)}?", execute,
+        f"Request a {payload.profession} for {payload.description} in {payload.service_area} {timing}?", execute,
     )
 
 @handles(Kind.invite_worker)
@@ -206,6 +213,8 @@ def consent_contact(action, payload):
 
 @handles(Kind.advance_demo_clock)
 def advance_clock(action, payload):
+    if action.connection.get_execution_options().get("business_clock") is not None:
+        raise ApiError(410, "demo_clock_retired", "Booking uses server time.")
     action.state("booked")
     start = action.job.slot_start_at
     if start <= action.time:
@@ -221,7 +230,7 @@ def advance_clock(action, payload):
 def complete_job(action, payload):
     action.state("booked")
     if action.time < action.job.slot_start_at:
-        raise conflict(message="The booked slot has not started in simulated business time.")
+        raise conflict(message="The booked slot has not started yet.")
     amount = related(action.connection, db.quotations, action.job, action.job.accepted_quotation_id).amount_paise
     return PreparedAction(
         f"Complete {action.job.description} at the agreed total of {inr(amount)}?",
@@ -303,11 +312,22 @@ def approve_reminder(action, payload):
     if draft.job_version != action.job.version or outstanding <= 0 or draft.amount_paise != outstanding:
         raise conflict("stale_proposal", "The job changed. Create a new reminder draft.")
 
-    def execute():
-        db.update(action.connection, db.drafts, draft.id, status="approved", approved_at=db.now())
-        return {**action.update_job(), "draft_id": draft.id, "status": "approved"}
+    ledger_revision = len(action.connection.execute(
+        db.transactions.select().where(db.transactions.c.job_id == action.job.id)
+    ).all())
+    if db.one(action.connection, db.notifications, job_id=action.job.id, ledger_revision=ledger_revision):
+        raise conflict("reminder_already_sent", "A reminder for this balance has already been sent.")
 
-    return PreparedAction(f"Approve this local reminder draft? {draft.text}", execute)
+    def execute():
+        worker = db.one(action.connection, db.workers, id=action.actor.id)
+        identifier = db.new_id("notification")
+        db.insert(action.connection, db.notifications, id=identifier, customer_id=action.job.customer_id,
+                  job_id=action.job.id, worker_id=worker.id, worker_name=worker.display_name,
+                  draft_id=draft.id, amount_paise=outstanding, ledger_revision=ledger_revision)
+        db.update(action.connection, db.drafts, draft.id, status="approved", approved_at=db.now())
+        return {**action.update_job(), "draft_id": draft.id, "status": "approved", "notification_id": identifier}
+
+    return PreparedAction(f"Send this reminder in KaamSetu? {draft.text}", execute)
 
 def action_scope(connection, actor, kind, payload):
     if kind in WORKER_ACTIONS:
