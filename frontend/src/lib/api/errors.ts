@@ -26,6 +26,11 @@ export function isRetryableError(error: unknown): boolean {
   return error.status === 500 || error.status === 502 || error.status === 503 || error.status === 504
 }
 
+/** A 409 means the business record moved. Refresh it; do not invent a replacement proposal. */
+export function shouldRefreshAfterError(error: unknown): boolean {
+  return error instanceof ApiRequestError && error.status === 409
+}
+
 export function humanApiError(error: unknown): string {
   if (error instanceof ApiRequestError) {
     if (error.details.length > 0) {

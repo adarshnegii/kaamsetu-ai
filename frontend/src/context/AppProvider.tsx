@@ -8,10 +8,14 @@ import {
   useState,
   type ReactNode,
 } from 'react'
+import { sameActor, snapshotActor, type ActorSnapshot } from '../lib/actor'
 import { KaamSetuClient } from '../lib/api/client'
-import { humanApiError, isRetryableError } from '../lib/api/errors'
-import { deleteOutbox, listOutboxForActor, readClock, saveOutbox, writeClock } from '../lib/offline/db'
-import { decideReplay, type OutboxEntry } from '../lib/offline/policy'
+import { humanApiError } from '../lib/api/errors'
+import { pollUntilReady, readinessActionOnReconnect } from '../lib/api/readiness'
+import { deleteOutbox, listOutboxForActor, readClock, saveOutbox, writeClock, writePrivate } from '../lib/offline/db'
+import { createReplayScheduler, replayActorStill, runReplay, type ReplayPhase, type ReplayRequest } from '../lib/offline/replay'
+import type { OutboxEntry } from '../lib/offline/policy'
+import { sanitizeJob } from '../lib/sanitize'
 import { DEMO_ACTOR_STORAGE_KEY, type Clock, type Identity } from '../types/api'
 
 export type Readiness = 'checking' | 'ready' | 'unavailable'
@@ -29,6 +33,9 @@ type AppContextValue = {
   identities: Identity[]
   identitiesError: string | null
   actor: Identity | null
+  actorEpoch: number
+  getActorEpoch: () => number
+  isActorCurrent: (epoch: number, actor: ActorSnapshot | null) => boolean
   chooseActor: (identity: Identity) => void
   client: KaamSetuClient
   dataRevision: number
@@ -46,6 +53,7 @@ const AppContext = createContext<AppContextValue | null>(null)
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const actorRef = useRef<Identity | null>(null)
+  const generationRef = useRef(0)
   const client = useMemo(() => new KaamSetuClient(() => actorRef.current), [])
   const [readiness, setReadiness] = useState<Readiness>('checking')
   const [readinessError, setReadinessError] = useState<string | null>(null)
@@ -56,17 +64,34 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [identities, setIdentities] = useState<Identity[]>([])
   const [identitiesError, setIdentitiesError] = useState<string | null>(null)
   const [actor, setActor] = useState<Identity | null>(null)
+  const [actorEpoch, setActorEpoch] = useState(0)
   const [dataRevision, setDataRevision] = useState(0)
   const [outbox, setOutbox] = useState<OutboxEntry[]>([])
   const [syncState, setSyncState] = useState<SyncState>('idle')
   const [syncMessage, setSyncMessage] = useState<string | null>(null)
   const [syncNonce, setSyncNonce] = useState(0)
   const readinessRef = useRef(readiness)
-  const syncingRef = useRef(false)
   const clockRef = useRef(clock)
+  const onlineRef = useRef(online)
+  const runRef = useRef<(request: ReplayRequest) => Promise<void>>(async () => undefined)
+  const schedulerRef = useRef(createReplayScheduler((request) => runRef.current(request)))
   readinessRef.current = readiness
   actorRef.current = actor
   clockRef.current = clock
+  onlineRef.current = online
+
+  const commitActor = useCallback((next: Identity | null) => {
+    const previous = actorRef.current
+    actorRef.current = next
+    if (!sameActor(snapshotActor(previous), snapshotActor(next))) {
+      generationRef.current += 1
+      setActorEpoch(generationRef.current)
+      setOutbox([])
+      setSyncMessage(null)
+      setSyncState('idle')
+    }
+    setActor(next)
+  }, [])
 
   const refreshClock = useCallback(async () => {
     try {
@@ -87,12 +112,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [client])
 
   const refreshOutbox = useCallback(async () => {
-    const current = actorRef.current
+    const epoch = generationRef.current
+    const current = snapshotActor(actorRef.current)
     if (!current) {
-      setOutbox([])
+      if (generationRef.current === epoch) setOutbox([])
       return
     }
     const entries = await listOutboxForActor(current.role, current.id).catch(() => [])
+    if (generationRef.current !== epoch || !sameActor(actorRef.current, current)) return
     setOutbox(entries)
   }, [])
 
@@ -105,58 +132,66 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const load = async () => {
       setReadiness('checking')
       setReadinessError(null)
-      const deadline = Date.now() + 12_000
       let lastError = 'KaamSetu is not ready yet.'
-      while (!cancelled && Date.now() < deadline) {
-        try {
-          await client.ready()
-          if (cancelled) return
-          setReadiness('ready')
+      const outcome = await pollUntilReady({
+        check: async () => {
           try {
-            const list = await client.identities()
-            if (cancelled) return
-            setIdentities(list.items)
-            setIdentitiesError(null)
-            setActor((current) => {
-              if (current && list.items.some((item) => item.id === current.id && item.role === current.role)) return current
-              const stored = readStoredActorId()
-              return list.items.find((item) => item.id === stored) ?? null
-            })
+            await client.ready()
           } catch (error) {
-            if (!cancelled) setIdentitiesError(humanApiError(error))
+            lastError = humanApiError(error)
+            throw error
           }
-          await refreshClock()
-          return
-        } catch (error) {
-          lastError = humanApiError(error)
-          await sleep(1500)
-        }
-      }
+        },
+        sleep,
+        now: () => Date.now(),
+        deadlineMs: 12_000,
+        isCancelled: () => cancelled,
+      })
       if (cancelled) return
-      setReadiness('unavailable')
-      setReadinessError(lastError)
-      const cached = await readClock().catch(() => null)
-      if (cached) {
-        setClock(cached)
-        setClockSource('cached')
-      } else {
-        setClockSource('unavailable')
+      if (outcome !== 'ready') {
+        setReadiness('unavailable')
+        setReadinessError(lastError)
+        const cached = await readClock().catch(() => null)
+        if (cancelled) return
+        if (cached) {
+          setClock(cached)
+          setClockSource('cached')
+        } else {
+          setClockSource('unavailable')
+        }
+        return
       }
+      setReadiness('ready')
+      try {
+        const list = await client.identities()
+        if (cancelled) return
+        setIdentities(list.items)
+        setIdentitiesError(null)
+        const current = actorRef.current
+        const kept = current && list.items.some((item) => item.id === current.id && item.role === current.role)
+        if (!kept) {
+          const stored = readStoredActorId()
+          commitActor(list.items.find((item) => item.id === stored) ?? null)
+        }
+      } catch (error) {
+        if (!cancelled) setIdentitiesError(humanApiError(error))
+      }
+      if (!cancelled) await refreshClock()
     }
     void load()
     return () => {
       cancelled = true
     }
-  }, [client, readyAttempt, refreshClock])
+  }, [client, commitActor, readyAttempt, refreshClock])
 
   useEffect(() => {
     const onOnline = () => {
       setOnline(true)
-      if (readinessRef.current === 'ready') void refreshClock()
-      else setReadyAttempt((attempt) => attempt + 1)
+      if (readinessActionOnReconnect().recheck) setReadyAttempt((attempt) => attempt + 1)
     }
     const onOffline = () => {
       setOnline(false)
+      onlineRef.current = false
       setClockSource((source) => (source === 'live' ? 'cached' : source))
       setSyncState('offline')
     }
@@ -166,117 +201,92 @@ export function AppProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('online', onOnline)
       window.removeEventListener('offline', onOffline)
     }
-  }, [refreshClock])
+  }, [])
 
-  useEffect(() => {
-    if (!online || readiness !== 'ready' || !actor || !clock?.business_now) return
-    let cancelled = false
-    const run = async () => {
-      if (syncingRef.current) return
-      syncingRef.current = true
+  const applyPhase = useCallback((phase: ReplayPhase) => {
+    if (phase.type === 'syncing') {
       setSyncState('syncing')
-      let synced = false
-      try {
-        const entries = await listOutboxForActor(actor.role, actor.id)
-        if (cancelled) return
-        if (entries.length === 0) {
-          setOutbox([])
-          setSyncState('idle')
-          setSyncMessage(null)
-          return
+      setSyncMessage('Updating the confirmed balance. Cash still on this phone is not part of that balance.')
+    } else if (phase.type === 'idle') {
+      setSyncState('idle')
+      setSyncMessage(null)
+    } else if (phase.type === 'offline') {
+      setSyncState('offline')
+    } else if (phase.type === 'blocked' || phase.type === 'interrupted') {
+      setSyncState('blocked')
+      setSyncMessage(phase.type === 'blocked' ? phase.message : 'Sync stopped because the demo identity changed.')
+    } else if (phase.type === 'uncertain' || phase.type === 'refresh-failed') {
+      setSyncState('syncing')
+      setSyncMessage(phase.message)
+    }
+  }, [])
+
+  runRef.current = async (request) => {
+    await runReplay(request, {
+      list: (origin) => listOutboxForActor(origin.role, origin.id),
+      save: saveOutbox,
+      remove: deleteOutbox,
+      confirm: (entry, origin) => client.confirm(entry.proposalId, entry.idempotencyKey, origin),
+      refresh: async (origin, jobIds) => {
+        const earnings = await client.earnings(undefined, origin)
+        await writePrivate(origin, 'earnings', earnings).catch(() => undefined)
+        for (const jobId of jobIds) {
+          const detail = await client.job(jobId, origin)
+          await writePrivate(origin, `job:${jobId}`, sanitizeJob(detail)).catch(() => undefined)
         }
-        for (const entry of entries) {
-          if (cancelled || actorRef.current?.id !== actor.id || actorRef.current.role !== actor.role) {
-            setSyncMessage('Sync stopped because the demo identity changed.')
-            return
-          }
-          const businessNow = clockRef.current?.business_now ?? null
-          const decision = decideReplay(entry, {
-            actorRole: actor.role,
-            actorId: actor.id,
-            businessNow,
-            online: navigator.onLine,
-            ready: true,
-          })
-          if (decision === 'stop-actor') {
-            setSyncMessage('Sync stopped because the demo identity changed.')
-            return
-          }
-          if (decision === 'wait') {
-            setSyncState('offline')
-            return
-          }
-          if (decision === 'stop-blocked') {
-            setSyncState('blocked')
-            setSyncMessage(entry.blockedReason ?? 'A queued receipt needs a new online confirmation.')
-            setOutbox(entries)
-            return
-          }
-          if (decision === 'block-expired') {
-            const blocked: OutboxEntry = {
-              ...entry,
-              status: 'blocked',
-              blockedReason: 'This receipt expired before it was sent. Record it again while online.',
-            }
-            await saveOutbox(blocked)
-            setOutbox(entries.map((item) => (item.key === blocked.key ? blocked : item)))
-            setSyncState('blocked')
-            setSyncMessage(blocked.blockedReason)
-            return
-          }
-          const attempted: OutboxEntry = { ...entry, transmissionAttempted: true }
-          await saveOutbox(attempted)
-          try {
-            await client.confirm(entry.proposalId, entry.idempotencyKey)
-            await deleteOutbox(entry.key)
-            synced = true
-          } catch (error) {
-            if (isRetryableError(error)) {
-              setOutbox(entries.map((item) => (item.key === attempted.key ? attempted : item)))
-              setSyncState('idle')
-              setSyncMessage('The connection dropped during sync. The receipt is still waiting.')
-              window.setTimeout(() => setSyncNonce((nonce) => nonce + 1), 4000)
-              return
-            }
-            const blocked: OutboxEntry = {
-              ...attempted,
-              status: 'blocked',
-              blockedReason: `${humanApiError(error)} Prepare the receipt again and confirm it while online.`,
-            }
-            await saveOutbox(blocked)
-            setOutbox(entries.map((item) => (item.key === blocked.key ? blocked : item)))
-            setSyncState('blocked')
-            setSyncMessage(blocked.blockedReason)
-            return
-          }
-        }
-        const remaining = await listOutboxForActor(actor.role, actor.id)
-        if (!cancelled) {
-          setOutbox(remaining)
-          setSyncState(remaining.some((entry) => entry.status === 'blocked') ? 'blocked' : 'idle')
-          setSyncMessage(null)
-        }
-        if (synced) {
+        if (replayActorStill(snapshotActor(actorRef.current), request, generationRef.current) && sameActor(actorRef.current, origin)) {
           setDataRevision((revision) => revision + 1)
           await refreshClock()
         }
-      } finally {
-        syncingRef.current = false
-      }
-    }
-    void run()
-    return () => {
-      cancelled = true
-    }
-  }, [actor, client, clock?.business_now, online, readiness, refreshClock, syncNonce])
+      },
+      actorStillCurrent: () => replayActorStill(snapshotActor(actorRef.current), request, generationRef.current),
+      businessNow: () => clockRef.current?.business_now ?? null,
+      online: () => onlineRef.current && navigator.onLine,
+      ready: () => readinessRef.current === 'ready',
+      onPhase: (phase) => {
+        if (!replayActorStill(snapshotActor(actorRef.current), request, generationRef.current)) return
+        applyPhase(phase)
+      },
+      scheduleRetry: () => {
+        if (!replayActorStill(snapshotActor(actorRef.current), request, generationRef.current)) return
+        window.setTimeout(() => setSyncNonce((nonce) => nonce + 1), 4_000)
+      },
+    })
+    if (!replayActorStill(snapshotActor(actorRef.current), request, generationRef.current)) return
+    const entries = await listOutboxForActor(request.actor.role, request.actor.id).catch(() => [])
+    if (!replayActorStill(snapshotActor(actorRef.current), request, generationRef.current)) return
+    setOutbox(entries)
+  }
 
-  const chooseActor = useCallback((identity: Identity) => {
-    try {
-      sessionStorage.setItem(DEMO_ACTOR_STORAGE_KEY, identity.id)
-    } catch {
-      /* session storage can be blocked; the choice still applies in memory */
+  useEffect(() => {
+    if (!online || readiness !== 'ready' || !actor || !clock?.business_now) {
+      if (!online) setSyncState('offline')
+      return
     }
-    setActor(identity)
+    void schedulerRef.current.request({
+      actor: { role: actor.role, id: actor.id },
+      epoch: generationRef.current,
+      businessNow: clock.business_now,
+      online: true,
+      ready: true,
+    })
+  }, [actor, clock?.business_now, online, readiness, syncNonce])
+
+  const chooseActor = useCallback(
+    (identity: Identity) => {
+      try {
+        sessionStorage.setItem(DEMO_ACTOR_STORAGE_KEY, identity.id)
+      } catch {
+        /* session storage can be blocked; the choice still applies in memory */
+      }
+      commitActor(identity)
+    },
+    [commitActor],
+  )
+
+  const getActorEpoch = useCallback(() => generationRef.current, [])
+  const isActorCurrent = useCallback((epoch: number, origin: ActorSnapshot | null) => {
+    return epoch === generationRef.current && sameActor(actorRef.current, origin)
   }, [])
 
   const value = useMemo<AppContextValue>(
@@ -291,6 +301,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       identities,
       identitiesError,
       actor,
+      actorEpoch,
+      getActorEpoch,
+      isActorCurrent,
       chooseActor,
       client,
       dataRevision,
@@ -313,13 +326,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }),
     [
       actor,
+      actorEpoch,
       chooseActor,
       client,
       clock,
       clockSource,
       dataRevision,
+      getActorEpoch,
       identities,
       identitiesError,
+      isActorCurrent,
       online,
       outbox,
       readiness,

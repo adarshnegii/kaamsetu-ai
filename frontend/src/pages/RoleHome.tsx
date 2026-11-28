@@ -147,7 +147,7 @@ function WorkerHome() {
         {earnings.state.status === 'ready' ? (
           <>
             {earnings.state.fromCache ? (
-              <Notice tone="warn">Showing a saved copy of earnings. Receipts still waiting to sync are not included.</Notice>
+              <Notice tone="warn">Showing a saved copy of earnings. Receipts still waiting or syncing are not included.</Notice>
             ) : null}
             <Metric label="Received" value={formatInr(earnings.state.data.net_cash_paise)} hint="From the KaamSetu ledger" />
             <Metric label="Outstanding" value={formatInr(earnings.state.data.outstanding_paise)} hint="Still due on finished jobs" />

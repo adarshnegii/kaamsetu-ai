@@ -5,6 +5,7 @@ import { useScreenVoice } from '../context/VoiceProvider'
 import { useActorQuery } from '../hooks/useActorQuery'
 import { humanApiError } from '../lib/api/errors'
 import { formatInr } from '../lib/money'
+import { isPendingReceipt, isSyncingReceipt, sumPaise } from '../lib/offline/policy'
 import type { EarningsItem } from '../types/api'
 import { Button, ErrorBlock, LoadingBlock, Metric, Notice } from '../components/ui'
 
@@ -25,7 +26,8 @@ export function EarningsPage() {
   if (!actor) return <p>Choose a demo identity to continue.</p>
   if (actor.role !== 'worker') return <p>Switch to a worker demo identity to see earnings.</p>
 
-  const pending = outbox.filter((entry) => entry.status === 'queued').reduce((sum, entry) => sum + entry.amountPaise, 0)
+  const pending = sumPaise(outbox.filter(isPendingReceipt))
+  const syncing = sumPaise(outbox.filter(isSyncingReceipt))
 
   return (
     <div className="flex flex-col gap-5">
@@ -47,10 +49,14 @@ export function EarningsPage() {
             <Metric label="Received" value={formatInr(earnings.state.data.net_cash_paise)} hint="Confirmed cash, after reversals" />
             <Metric label="Outstanding" value={formatInr(earnings.state.data.outstanding_paise)} hint="Still due on finished jobs" />
           </div>
-          <Notice tone={pending > 0 ? 'warn' : 'info'}>
+            <Notice tone={pending > 0 || syncing > 0 ? 'warn' : 'info'}>
             {pending > 0
               ? `${formatInr(pending)} is waiting to sync on this phone and is not included in the outstanding balance.`
-              : 'No cash receipts are waiting on this phone.'}
+              : null}{' '}
+            {syncing > 0
+              ? `${formatInr(syncing)} has been sent and is not in the outstanding balance until KaamSetu returns the updated ledger.`
+              : null}
+            {pending === 0 && syncing === 0 ? 'No cash receipts are waiting on this phone.' : null}
           </Notice>
           <section className="flex flex-col gap-3">
             <h2 className="text-2xl font-semibold">By job</h2>

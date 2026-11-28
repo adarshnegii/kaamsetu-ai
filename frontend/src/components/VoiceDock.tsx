@@ -5,6 +5,7 @@ import { useVoice } from '../context/VoiceProvider'
 import { cn } from '../lib/cn'
 import { formatInr } from '../lib/money'
 import { formatBusinessTime } from '../lib/time'
+import { shouldSubmitTranscriptKey } from '../lib/voice/input'
 import { recognitionAvailable } from '../lib/voice/speech'
 import type { ScreenContext } from '../lib/voice/context'
 import type { Locale, Role } from '../types/api'
@@ -26,8 +27,8 @@ export function VoiceDock({
   const { actor, online } = useApp()
   const voice = useVoice()
   const { state } = voice
-  const confirmRef = useRef<HTMLButtonElement>(null)
   const fieldRef = useRef<HTMLTextAreaElement>(null)
+  const composingRef = useRef(false)
   const fieldId = useId()
   const hintId = useId()
   const [wisprArmed, setWisprArmed] = useState(false)
@@ -40,7 +41,7 @@ export function VoiceDock({
     if (collapsedRef.current) onCollapsedChange(false)
   }, [onCollapsedChange, proposalId])
   useEffect(() => {
-    if (proposalId && !collapsed) confirmRef.current?.focus()
+    if (proposalId && !collapsed) fieldRef.current?.focus()
   }, [collapsed, proposalId])
 
   if (!actor) return null
@@ -98,15 +99,19 @@ export function VoiceDock({
             <p className="text-base font-semibold text-indigo">Check this, then confirm</p>
             <p className="mt-1 text-lg font-semibold">{state.proposal.summary}</p>
             <p className="mt-1 text-base text-muted">Speech cannot confirm this. Press the button.</p>
+            <p className="mt-1 text-base text-muted">Correct the transcript below if this is wrong, then send it again.</p>
             <p className="mt-1 text-base text-muted">Expires {formatBusinessTime(state.proposal.expires_at)}</p>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button
-                ref={confirmRef}
                 variant="accent"
                 aria-label={`Confirm: ${state.proposal.summary}`}
+                disabled={state.phase === 'processing'}
                 onClick={() => void voice.confirmProposal()}
               >
                 Confirm
+              </Button>
+              <Button variant="quiet" onClick={() => fieldRef.current?.focus()}>
+                Edit transcript
               </Button>
               <Button variant="quiet" onClick={voice.rejectProposal}>
                 Reject proposal
@@ -171,12 +176,25 @@ export function VoiceDock({
             autoComplete="off"
             enterKeyHint="send"
             aria-describedby={hintId}
+            onCompositionStart={() => {
+              composingRef.current = true
+            }}
+            onCompositionEnd={() => {
+              composingRef.current = false
+            }}
             onChange={(event) => {
               setWisprArmed(false)
               voice.setTranscript(event.target.value)
             }}
             onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.shiftKey) {
+              if (
+                shouldSubmitTranscriptKey({
+                  key: event.key,
+                  shiftKey: event.shiftKey,
+                  isComposing: event.nativeEvent.isComposing || composingRef.current,
+                  keyCode: event.keyCode,
+                })
+              ) {
                 event.preventDefault()
                 void voice.submitTranscript()
               }

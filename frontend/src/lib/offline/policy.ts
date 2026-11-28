@@ -1,6 +1,6 @@
 import type { Role } from '../../types/api'
 
-export type OutboxStatus = 'queued' | 'blocked'
+export type OutboxStatus = 'queued' | 'syncing' | 'blocked'
 
 export type OutboxEntry = {
   key: string
@@ -32,7 +32,7 @@ export function isUnsentExpired(entry: OutboxEntry, businessNow: string): boolea
   return Date.parse(businessNow) >= Date.parse(entry.expiresAt)
 }
 
-export type ReplayDecision = 'stop-actor' | 'stop-blocked' | 'block-expired' | 'send' | 'wait'
+export type ReplayDecision = 'stop-actor' | 'stop-blocked' | 'block-expired' | 'send' | 'wait' | 'refresh'
 
 export function decideReplay(
   entry: OutboxEntry,
@@ -41,6 +41,24 @@ export function decideReplay(
   if (isActorMismatch(entry, input.actorRole, input.actorId)) return 'stop-actor'
   if (!input.online || !input.ready || !input.businessNow) return 'wait'
   if (entry.status === 'blocked') return 'stop-blocked'
+  if (entry.status === 'syncing') return 'refresh'
   if (isUnsentExpired(entry, input.businessNow)) return 'block-expired'
   return 'send'
+}
+
+/** Not sent yet. This amount is still only on the phone. */
+export function isPendingReceipt(entry: OutboxEntry): boolean {
+  return entry.status === 'queued' && !entry.transmissionAttempted
+}
+
+/**
+ * Sent or already accepted, but the ledger read has not finished.
+ * Distinct from a pending receipt and from the confirmed outstanding balance.
+ */
+export function isSyncingReceipt(entry: OutboxEntry): boolean {
+  return entry.status === 'syncing' || (entry.status === 'queued' && entry.transmissionAttempted)
+}
+
+export function sumPaise(entries: OutboxEntry[]): number {
+  return entries.reduce((sum, entry) => sum + entry.amountPaise, 0)
 }

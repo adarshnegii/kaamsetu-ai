@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { JobDetail } from '../../types/api'
-import { buildInterpretContext, planTranscriptSubmit, screenContextForJob } from './context'
+import { JOB_FORM_GUIDANCE, buildInterpretContext, continuationGuidance, planTranscriptSubmit, screenContextForJob } from './context'
 
 const baseJob = {
   id: 'job_1',
@@ -91,6 +91,15 @@ describe('buildInterpretContext', () => {
         proposalId: null,
       }),
     ).toEqual({})
+  })
+})
+
+describe('continuationGuidance', () => {
+  it('keeps profile follow-ups and sends unfinished job requests to the form', () => {
+    expect(continuationGuidance('availability', 'publish_profile')).toBeNull()
+    expect(continuationGuidance('description', 'create_job')).toBe(JOB_FORM_GUIDANCE)
+    expect(continuationGuidance('description', undefined)).toBe(JOB_FORM_GUIDANCE)
+    expect(continuationGuidance('amount_paise', 'propose_quote')).toBeNull()
   })
 })
 

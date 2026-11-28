@@ -6,6 +6,7 @@ import { useActorQuery } from '../hooks/useActorQuery'
 import { humanApiError } from '../lib/api/errors'
 import { jobStatusLabel, jobStatusTone, localityLabel, professionLabel, roleLabel } from '../lib/labels'
 import { formatInr, rupeesToPaise } from '../lib/money'
+import { isPendingReceipt, isSyncingReceipt, sumPaise } from '../lib/offline/policy'
 import { sanitizeJob } from '../lib/sanitize'
 import { formatWindow, isStrictlyAfter, slotOnRequestedDay } from '../lib/time'
 import { screenContextForJob } from '../lib/voice/context'
@@ -32,7 +33,9 @@ export function JobDetailPage() {
 function JobBody({ job, fromCache }: { job: JobDetail; fromCache: boolean }) {
   const { actor, clock, identities, online, outbox } = useApp()
   if (!actor) return null
-  const pendingForJob = outbox.filter((entry) => entry.jobId === job.id && entry.status === 'queued')
+  const forJob = outbox.filter((entry) => entry.jobId === job.id)
+  const pendingForJob = forJob.filter(isPendingReceipt)
+  const syncingForJob = forJob.filter(isSyncingReceipt)
   const businessNow = clock?.business_now ?? null
   const accepted =
     job.quotations.find((quote) => quote.id === job.accepted_quotation_id) ??
@@ -64,8 +67,13 @@ function JobBody({ job, fromCache }: { job: JobDetail; fromCache: boolean }) {
       </Card>
       {pendingForJob.length > 0 ? (
         <Notice tone="warn">
-          {formatInr(pendingForJob.reduce((sum, entry) => sum + entry.amountPaise, 0))} cash is waiting to sync and is not
-          included in the outstanding balance.
+          {formatInr(sumPaise(pendingForJob))} cash is waiting to sync and is not included in the outstanding balance.
+        </Notice>
+      ) : null}
+      {syncingForJob.length > 0 ? (
+        <Notice tone="warn">
+          {formatInr(sumPaise(syncingForJob))} cash was sent and is not in the outstanding balance until the ledger
+          refreshes.
         </Notice>
       ) : null}
 

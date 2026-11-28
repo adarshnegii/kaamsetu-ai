@@ -57,6 +57,21 @@ describe('offline cash replay policy', () => {
     ).toBe('send')
   })
 
+  it('refreshes an acknowledged receipt instead of creating another one', () => {
+    expect(
+      decideReplay(
+        { ...entry, status: 'syncing', transmissionAttempted: true },
+        {
+          actorRole: 'worker',
+          actorId: 'worker_suresh',
+          businessNow: '2030-01-15T10:00:00.000Z',
+          online: true,
+          ready: true,
+        },
+      ),
+    ).toBe('refresh')
+  })
+
   it('waits while offline even if the phone clock would have moved on', () => {
     expect(
       decideReplay(entry, {
