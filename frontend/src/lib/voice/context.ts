@@ -50,3 +50,18 @@ export function profileInputFromPartial(intent: VoiceIntent | undefined, partial
 export function activeProposalId(proposal: Proposal | null): string | null {
   return proposal?.id ?? null
 }
+
+const JOB_REQUEST_FIELDS = new Set(['description', 'service_area', 'requested_start_at', 'requested_end_at'])
+
+export const JOB_FORM_GUIDANCE =
+  'Voice cannot keep the rest of an unfinished job request. Complete the description, trade, area, and time in the request form. Nothing has been booked.'
+
+/**
+ * The interpret contract can continue a profile through `profile_input`.
+ * It has no field for a partial create-job payload, so those clarifications go to the form.
+ */
+export function continuationGuidance(field: string, intent: VoiceIntent | undefined): string | null {
+  if (intent === 'publish_profile') return null
+  if (intent === 'create_job' || JOB_REQUEST_FIELDS.has(field)) return JOB_FORM_GUIDANCE
+  return null
+}

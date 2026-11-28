@@ -40,7 +40,7 @@ export type VoiceEvent =
   | { type: 'listening' }
   | { type: 'listen-stop' }
   | { type: 'processing' }
-  | { type: 'clarification'; field: string; prompt: string; profileInput: ProfileInput | null }
+  | { type: 'clarification'; field: string; prompt: string; profileInput: ProfileInput | null; followUp?: boolean }
   | { type: 'proposal'; proposal: Proposal }
   | { type: 'read'; speechText: string; outstandingPaise: number }
   | { type: 'speaking' }
@@ -100,7 +100,7 @@ export function reduceVoice(state: VoiceState, event: VoiceEvent): VoiceState {
         ...state,
         clarification: { field: event.field, prompt: event.prompt },
         proposal: keepProposal ? state.proposal : null,
-        followUp: keepProposal ? false : true,
+        followUp: keepProposal ? false : (event.followUp ?? true),
         profileInput: keepProposal ? state.profileInput : event.profileInput,
         read: null,
         error: null,

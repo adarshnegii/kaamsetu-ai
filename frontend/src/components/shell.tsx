@@ -6,6 +6,7 @@ import { cn } from '../lib/cn'
 import { formatBusinessTime } from '../lib/time'
 import { roleLabel } from '../lib/labels'
 import { formatInr } from '../lib/money'
+import { isPendingReceipt, isSyncingReceipt, sumPaise } from '../lib/offline/policy'
 import { VoiceDock } from './VoiceDock'
 import { Button, Mark } from './ui'
 
@@ -79,23 +80,30 @@ function ClockBanner() {
 
 function ConnectionStatus() {
   const { online, syncState, outbox, syncNow } = useApp()
-  const waiting = outbox.filter((entry) => entry.status === 'queued')
-  const pending = waiting.reduce((sum, entry) => sum + entry.amountPaise, 0)
+  const pendingEntries = outbox.filter(isPendingReceipt)
+  const syncingEntries = outbox.filter(isSyncingReceipt)
+  const pending = sumPaise(pendingEntries)
+  const syncing = sumPaise(syncingEntries)
   return (
     <div className="mb-4 rounded-xl bg-white/10 px-3 py-2 text-base">
       <p className="inline-flex items-center gap-2 font-semibold">
         {online ? <Wifi aria-hidden="true" size={18} /> : <WifiOff aria-hidden="true" size={18} />}
         <span>{online ? 'Online' : 'Offline'}</span>
       </p>
-      {waiting.length > 0 ? (
+      {syncingEntries.length > 0 ? (
+        <p className="mt-1 font-semibold text-amber-100">{formatInr(syncing)} syncing, not in the balance yet</p>
+      ) : null}
+      {pendingEntries.length > 0 ? (
         <button type="button" className="mt-1 block text-left font-semibold text-saffron underline" onClick={syncNow}>
           {formatInr(pending)} waiting to sync
         </button>
+      ) : syncState === 'syncing' ? (
+        <p className="mt-1 font-semibold text-amber-100">Updating the confirmed balance</p>
       ) : syncState === 'blocked' ? (
         <span className="mt-1 block font-semibold text-amber-100">Sync needs attention</span>
-      ) : (
+      ) : syncingEntries.length === 0 ? (
         <p className="mt-1 text-white/75">Synthetic demo · not a login</p>
-      )}
+      ) : null}
     </div>
   )
 }

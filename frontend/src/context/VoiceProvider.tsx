@@ -8,14 +8,15 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import { isRetryableError, humanApiError } from '../lib/api/errors'
-import { cashOutboxEntry } from '../lib/offline/db'
-import { describeConfirm } from '../lib/labels'
+import { snapshotActor } from '../lib/actor'
+import { humanApiError } from '../lib/api/errors'
 import { resolveIdempotencyKey } from '../lib/idempotency'
-import { buildInterpretContext, planTranscriptSubmit, profileInputFromPartial, type ScreenContext } from '../lib/voice/context'
+import { createSingleFlight } from '../lib/singleFlight'
+import { buildInterpretContext, planTranscriptSubmit, type ScreenContext } from '../lib/voice/context'
+import { executeConfirm, executeInterpret, executePrepare } from '../lib/voice/flows'
 import { initialVoiceState, reduceVoice, type VoiceState } from '../lib/voice/machine'
 import { recognitionAvailable, speak, startRecognition, stopSpeaking, type RecognitionSession } from '../lib/voice/speech'
-import type { ActionRequest, ConfirmResponse, Locale, Proposal } from '../types/api'
+import type { ActionRequest, ConfirmResponse, Locale } from '../types/api'
 import { useApp } from './AppProvider'
 
 type VoiceContextValue = {
@@ -45,8 +46,20 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
   const confirmRetryRef = useRef(false)
   const prepareRef = useRef<{ fingerprint: string; key: string; retry: boolean } | null>(null)
   const listenersRef = useRef(new Set<(response: ConfirmResponse) => void>())
-  const actorKey = app.actor ? `${app.actor.role}:${app.actor.id}` : null
-  const seenActor = useRef<string | null>(null)
+  const confirmFlight = useRef(createSingleFlight())
+  const seenEpoch = useRef<number | null>(null)
+
+  if (seenEpoch.current !== app.actorEpoch) {
+    const previous = seenEpoch.current
+    seenEpoch.current = app.actorEpoch
+    if (previous !== null) {
+      confirmKeyRef.current = null
+      confirmRetryRef.current = false
+      prepareRef.current = null
+      confirmFlight.current = createSingleFlight()
+      setState((current) => reduceVoice(current, { type: 'clear' }))
+    }
+  }
 
   const dispatch = useCallback((event: Parameters<typeof reduceVoice>[1]) => {
     setState((current) => reduceVoice(current, event))
@@ -59,19 +72,8 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
   }, [])
 
   useEffect(() => {
-    if (seenActor.current === null) {
-      seenActor.current = actorKey
-      return
-    }
-    if (seenActor.current !== actorKey) {
-      seenActor.current = actorKey
-      haltSpeech()
-      confirmKeyRef.current = null
-      confirmRetryRef.current = false
-      prepareRef.current = null
-      dispatch({ type: 'clear' })
-    }
-  }, [actorKey, dispatch, haltSpeech])
+    haltSpeech()
+  }, [app.actorEpoch, haltSpeech])
 
   useEffect(() => {
     dispatch({ type: 'offline', offline: !app.online })
@@ -86,14 +88,6 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       })
     },
     [dispatch],
-  )
-
-  const applyProposal = useCallback(
-    (proposal: Proposal) => {
-      dispatch({ type: 'proposal', proposal })
-      announce(proposal.summary)
-    },
-    [announce, dispatch],
   )
 
   const setScreen = useCallback((screen: ScreenContext) => dispatch({ type: 'screen', screen }), [dispatch])
@@ -114,8 +108,15 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
       })
       return
     }
+    const actor = snapshotActor(app.actor)
+    if (!actor) {
+      dispatch({ type: 'error', message: 'Choose a demo identity first. Nothing was changed.' })
+      return
+    }
     haltSpeech()
-    dispatch({ type: 'processing' })
+    const epoch = app.getActorEpoch()
+    const isCurrent = () => app.isActorCurrent(epoch, actor)
+    setState((currentState) => (isCurrent() ? reduceVoice(currentState, { type: 'processing' }) : currentState))
     const context = buildInterpretContext({
       screen: current.screen,
       followUp: current.followUp,
@@ -124,111 +125,86 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
     })
     const fingerprint = JSON.stringify({ text: plan.text, context, locale: current.locale })
     const same = prepareRef.current?.fingerprint === fingerprint
-    const key = resolveIdempotencyKey(same ? (prepareRef.current?.key ?? null) : null, Boolean(same && prepareRef.current?.retry))
-    prepareRef.current = { fingerprint, key, retry: false }
+    let key: string
     try {
-      const response = await app.client.interpret(
-        { text: plan.text, locale: current.locale, context },
-        key,
-      )
-      if (response.type === 'clarification') {
-        dispatch({
-          type: 'clarification',
-          field: response.field,
-          prompt: response.prompt,
-          profileInput: profileInputFromPartial(current.screen.intent, response.partial_payload),
-        })
-        announce(response.prompt)
-        return
-      }
-      if (response.type === 'read_result') {
-        dispatch({
-          type: 'read',
-          speechText: response.speech_text,
-          outstandingPaise: response.data.outstanding_paise,
-        })
-        announce(response.speech_text)
-        return
-      }
-      applyProposal(response.proposal)
+      key = resolveIdempotencyKey(same ? (prepareRef.current?.key ?? null) : null, Boolean(same && prepareRef.current?.retry))
     } catch (error) {
-      if (prepareRef.current?.fingerprint === fingerprint) {
-        prepareRef.current = { ...prepareRef.current, retry: isRetryableError(error) }
-      }
       dispatch({ type: 'error', message: humanApiError(error) })
+      return
     }
-  }, [announce, app.client, app.online, app.readiness, applyProposal, dispatch, haltSpeech])
+    prepareRef.current = { fingerprint, key, retry: false }
+    const outcome = await executeInterpret({
+      body: { text: plan.text, locale: current.locale, context },
+      idempotencyKey: key,
+      actor,
+      screenIntent: current.screen.intent,
+      interpret: (body, idempotencyKey, origin) => app.client.interpret(body, idempotencyKey, origin),
+      isCurrent,
+      publish: (event) => {
+        setState((currentState) => (isCurrent() ? reduceVoice(currentState, event) : currentState))
+      },
+      announce: (text) => {
+        if (isCurrent()) announce(text)
+      },
+    })
+    if (!isCurrent()) return
+    if (outcome.retry && prepareRef.current?.fingerprint === fingerprint) {
+      prepareRef.current = { ...prepareRef.current, retry: true }
+    }
+  }, [announce, app, dispatch, haltSpeech])
 
   const confirmProposal = useCallback(async () => {
     const current = stateRef.current
     const proposal = current.proposal
-    const actor = app.actor
+    const actor = snapshotActor(app.actor)
     if (!proposal || !actor) return
-    haltSpeech()
-    const same = confirmKeyRef.current?.proposalId === proposal.id
-    const key = resolveIdempotencyKey(same ? (confirmKeyRef.current?.key ?? null) : null, same && confirmRetryRef.current)
-    confirmKeyRef.current = { proposalId: proposal.id, key }
-    confirmRetryRef.current = false
-    const cash = cashDetails(proposal)
-    if (cash && !navigator.onLine) {
+    return confirmFlight.current(proposal.id, async () => {
+      const epoch = app.getActorEpoch()
+      const isCurrent = () => app.isActorCurrent(epoch, actor)
+      haltSpeech()
+      setState((currentState) => (isCurrent() ? reduceVoice(currentState, { type: 'processing' }) : currentState))
+      const same = confirmKeyRef.current?.proposalId === proposal.id
+      let key: string
       try {
-        await app.saveQueuedReceipt(
-          cashOutboxEntry({
-            actor,
-            proposalId: proposal.id,
-            idempotencyKey: key,
-            summary: proposal.summary,
-            amountPaise: cash.amountPaise,
-            jobId: cash.jobId,
-            expiresAt: proposal.expires_at,
-            transmissionAttempted: false,
-          }),
-        )
-        dispatch({
-          type: 'queued',
-          message: 'Receipt saved on this phone. It is not part of the balance until sync finishes.',
-        })
+        key = resolveIdempotencyKey(same ? (confirmKeyRef.current?.key ?? null) : null, Boolean(same && confirmRetryRef.current))
       } catch (error) {
-        dispatch({ type: 'error', message: humanApiError(error) })
+        if (isCurrent()) dispatch({ type: 'error', message: humanApiError(error) })
+        return
       }
-      return
-    }
-    try {
-      const response = await app.client.confirm(proposal.id, key)
-      dispatch({ type: 'confirmed', message: describeConfirm(response.kind, response.result) })
-      confirmKeyRef.current = null
-      app.bumpData()
-      await app.refreshClock()
-      listenersRef.current.forEach((listener) => listener(response))
-    } catch (error) {
-      if (cash && isRetryableError(error)) {
-        try {
-          await app.saveQueuedReceipt(
-            cashOutboxEntry({
-              actor,
-              proposalId: proposal.id,
-              idempotencyKey: key,
-              summary: proposal.summary,
-              amountPaise: cash.amountPaise,
-              jobId: cash.jobId,
-              expiresAt: proposal.expires_at,
-              transmissionAttempted: true,
-            }),
-          )
-          dispatch({
-            type: 'queued',
-            message: 'The connection dropped after the receipt was sent. It will retry with the same confirmation and is not in the balance yet.',
-          })
-          return
-        } catch (saveError) {
-          confirmRetryRef.current = true
-          dispatch({ type: 'error', message: humanApiError(saveError) })
-          return
-        }
-      }
-      confirmRetryRef.current = isRetryableError(error)
-      dispatch({ type: 'error', message: humanApiError(error) })
-    }
+      confirmKeyRef.current = { proposalId: proposal.id, key }
+      confirmRetryRef.current = false
+      const outcome = await executeConfirm({
+        proposal,
+        actor,
+        idempotencyKey: key,
+        online: app.online && (typeof navigator === 'undefined' ? true : navigator.onLine),
+        isCurrent,
+        confirm: (proposalId, idempotencyKey, origin) => app.client.confirm(proposalId, idempotencyKey, origin),
+        saveQueuedReceipt: (entry) => app.saveQueuedReceipt(entry),
+        publish: (event) => {
+          setState((currentState) => (isCurrent() ? reduceVoice(currentState, event) : currentState))
+        },
+        notify: (response) => {
+          if (!isCurrent()) return
+          listenersRef.current.forEach((listener) => listener(response))
+        },
+        onConfirmed: async () => {
+          if (!isCurrent()) return
+          confirmKeyRef.current = null
+          confirmRetryRef.current = false
+          app.bumpData()
+          await app.refreshClock()
+        },
+        onStaleBusinessState: () => {
+          if (!isCurrent()) return
+          app.bumpData()
+          void app.refreshClock()
+        },
+      })
+      if (!isCurrent() || outcome.stale) return
+      if (outcome.clearKey) confirmKeyRef.current = null
+      else confirmRetryRef.current = outcome.retry
+    })
   }, [app, dispatch, haltSpeech])
 
   const prepare = useCallback(
@@ -238,24 +214,47 @@ export function VoiceProvider({ children }: { children: ReactNode }) {
         dispatch({ type: 'error', message })
         throw new Error(message)
       }
+      const actor = snapshotActor(app.actor)
+      if (!actor) {
+        const message = 'Choose a demo identity first. Nothing was changed.'
+        dispatch({ type: 'error', message })
+        throw new Error(message)
+      }
       haltSpeech()
       const fingerprint = JSON.stringify(body)
       const same = prepareRef.current?.fingerprint === fingerprint
-      const key = resolveIdempotencyKey(same ? (prepareRef.current?.key ?? null) : null, Boolean(same && prepareRef.current?.retry))
-      prepareRef.current = { fingerprint, key, retry: false }
-      dispatch({ type: 'processing' })
+      let key: string
       try {
-        const envelope = await app.client.propose(body, key)
-        applyProposal(envelope.proposal)
+        key = resolveIdempotencyKey(same ? (prepareRef.current?.key ?? null) : null, Boolean(same && prepareRef.current?.retry))
       } catch (error) {
-        if (prepareRef.current?.fingerprint === fingerprint) {
-          prepareRef.current = { ...prepareRef.current, retry: isRetryableError(error) }
-        }
-        dispatch({ type: 'error', message: humanApiError(error) })
+        const message = humanApiError(error)
+        dispatch({ type: 'error', message })
         throw error
       }
+      prepareRef.current = { fingerprint, key, retry: false }
+      const epoch = app.getActorEpoch()
+      const isCurrent = () => app.isActorCurrent(epoch, actor)
+      setState((currentState) => (isCurrent() ? reduceVoice(currentState, { type: 'processing' }) : currentState))
+      const outcome = await executePrepare({
+        body,
+        idempotencyKey: key,
+        actor,
+        propose: (action, idempotencyKey, origin) => app.client.propose(action, idempotencyKey, origin),
+        isCurrent,
+        publish: (event) => {
+          setState((currentState) => (isCurrent() ? reduceVoice(currentState, event) : currentState))
+        },
+        announce: (text) => {
+          if (isCurrent()) announce(text)
+        },
+      })
+      if (!isCurrent() || outcome.stale) return
+      if (outcome.retry && prepareRef.current?.fingerprint === fingerprint) {
+        prepareRef.current = { ...prepareRef.current, retry: true }
+      }
+      if (outcome.errorMessage) throw new Error(outcome.errorMessage)
     },
-    [app.client, app.online, app.readiness, applyProposal, dispatch, haltSpeech],
+    [announce, app, dispatch, haltSpeech],
   )
 
   const value = useMemo<VoiceContextValue>(
@@ -337,10 +336,3 @@ export function useScreenVoice(screen: ScreenContext): void {
   }, [intent, jobId, setScreen])
 }
 
-function cashDetails(proposal: Proposal): { jobId: string; amountPaise: number } | null {
-  if (proposal.kind !== 'record_cash') return null
-  const payload = proposal.payload
-  if (!('job_id' in payload) || !('amount_paise' in payload)) return null
-  if (typeof payload.job_id !== 'string' || typeof payload.amount_paise !== 'number') return null
-  return { jobId: payload.job_id, amountPaise: payload.amount_paise }
-}

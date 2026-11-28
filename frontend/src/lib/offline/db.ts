@@ -1,4 +1,4 @@
-import type { Clock, Earnings, Identity, JobDetail, JobList, Role, WorkerProfile } from '../../types/api'
+import type { Clock, Earnings, JobDetail, JobList, Role, WorkerProfile } from '../../types/api'
 import { outboxKey, type OutboxEntry } from './policy'
 
 const DB_NAME = 'kaamsetu'
@@ -53,16 +53,19 @@ function withStore<T>(
   )
 }
 
-function actorPrefix(actor: Identity): string {
+function actorPrefix(actor: { role: Role; id: string }): string {
   return `${actor.role}:${actor.id}:`
 }
 
-export async function writePrivate<T>(actor: Identity, resource: string, value: T): Promise<void> {
+export async function writePrivate<T>(actor: { role: Role; id: string }, resource: string, value: T): Promise<void> {
   const record: CacheRecord<T> = { savedAt: new Date().toISOString(), value }
   await withStore('privateReads', 'readwrite', (store) => store.put(record, `${actorPrefix(actor)}${resource}`))
 }
 
-export async function readPrivate<T>(actor: Identity, resource: string): Promise<CacheRecord<T> | null> {
+export async function readPrivate<T>(
+  actor: { role: Role; id: string },
+  resource: string,
+): Promise<CacheRecord<T> | null> {
   const value = await withStore<CacheRecord<T> | undefined>('privateReads', 'readonly', (store) =>
     store.get(`${actorPrefix(actor)}${resource}`),
   )
@@ -109,7 +112,7 @@ export async function listOutboxForActor(role: Role, actorId: string): Promise<O
 }
 
 export function cashOutboxEntry(input: {
-  actor: Identity
+  actor: { role: Role; id: string }
   proposalId: string
   idempotencyKey: string
   summary: string
