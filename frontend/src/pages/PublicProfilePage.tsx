@@ -72,8 +72,8 @@ export function PublicProfilePage() {
   const sharePath = `/workers/${workerId}`
 
   return (
-    <div className="flex flex-col gap-4">
-      <p className="text-base font-semibold text-muted">Public profile</p>
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
+      <p className="text-base font-semibold text-indigo">Public profile</p>
       {fromCache ? <Notice tone="warn">Showing a saved public profile from this phone.</Notice> : null}
       {!profile && !missing && !message ? <LoadingBlock label="Loading profile…" /> : null}
       {missing ? (

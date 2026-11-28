@@ -32,6 +32,12 @@ export function jobStatusLabel(status: JobStatus): string {
   }
 }
 
+export function jobStatusTone(status: JobStatus): 'pending' | 'active' | 'good' {
+  if (status === 'completed') return 'good'
+  if (status === 'booked' || status === 'slot_confirmed') return 'active'
+  return 'pending'
+}
+
 export function describeConfirm(kind: string, result: Record<string, unknown>): string {
   if (kind === 'record_cash' && typeof result.outstanding_paise === 'number') {
     return `Cash recorded. Outstanding is now ${formatInr(result.outstanding_paise)}.`

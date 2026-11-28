@@ -62,6 +62,23 @@ test('layout stays usable from a narrow phone width', async ({ page }) => {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
   expect(overflow).toBeLessThanOrEqual(1)
 
+  await page.setViewportSize({ width: 390, height: 844 })
+  const phoneOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+  expect(phoneOverflow).toBeLessThanOrEqual(1)
+
+  for (const viewport of [
+    { width: 1366, height: 768 },
+    { width: 1440, height: 900 },
+    { width: 1920, height: 1080 },
+  ]) {
+    await page.setViewportSize(viewport)
+    await expect(page.getByText('Namaste, Suresh')).toBeVisible()
+    await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible()
+    await expect(page.getByRole('textbox', { name: 'Type or dictate' })).toBeVisible()
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+    expect(overflow).toBeLessThanOrEqual(1)
+  }
+
   await page.setViewportSize({ width: 1280, height: 800 })
   await expect(page.getByText('Namaste, Suresh')).toBeVisible()
   const wideOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)

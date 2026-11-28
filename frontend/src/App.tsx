@@ -1,5 +1,4 @@
 import { Route, Routes } from 'react-router-dom'
-import { VoiceDock } from './components/VoiceDock'
 import { AppShell } from './components/shell'
 import { CustomerHome } from './pages/CustomerHome'
 import { EarningsPage } from './pages/EarningsPage'
@@ -21,7 +20,6 @@ export function App() {
         <Route path="/workers/:workerId" element={<PublicProfilePage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Routes>
-      <VoiceDock />
     </AppShell>
   )
 }

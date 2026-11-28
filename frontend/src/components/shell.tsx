@@ -1,17 +1,22 @@
-import type { ReactNode } from 'react'
+import { useCallback, useState, type ReactNode } from 'react'
 import { NavLink, useNavigate } from 'react-router-dom'
-import { RefreshCw, Wifi, WifiOff } from 'lucide-react'
+import { Briefcase, Home, Plus, RefreshCw, UserRound, Wallet, Wifi, WifiOff } from 'lucide-react'
 import { useApp } from '../context/AppProvider'
 import { cn } from '../lib/cn'
 import { formatBusinessTime } from '../lib/time'
 import { roleLabel } from '../lib/labels'
 import { formatInr } from '../lib/money'
+import { VoiceDock } from './VoiceDock'
 import { Button, Mark } from './ui'
 
 export function AppShell({ children }: { children: ReactNode }) {
   const { actor } = useApp()
+  const [voiceCollapsed, setVoiceCollapsed] = useState(false)
+  const onCollapsedChange = useCallback((next: boolean) => setVoiceCollapsed(next), [])
+  const voiceMode = !actor ? 'off' : voiceCollapsed ? 'collapsed' : 'open'
+
   return (
-    <div className="min-h-dvh bg-paper text-ink">
+    <div className="min-h-dvh bg-paper font-sans text-base text-ink antialiased" data-voice={voiceMode}>
       <a
         href="#main"
         className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-xl focus:bg-white focus:px-3 focus:py-2"
@@ -19,24 +24,40 @@ export function AppShell({ children }: { children: ReactNode }) {
         Skip to content
       </a>
       <ClockBanner />
-      <header className="border-b border-line bg-paper">
-        <div className="mx-auto flex max-w-3xl flex-col gap-4 px-4 py-4">
-          <div className="flex items-center gap-3">
-            <Mark className="h-12 w-12 shrink-0" />
+      <div
+        className={cn(
+          'mx-auto grid w-full max-w-[1720px] grid-cols-1',
+          actor
+            ? 'lg:grid-cols-[232px_minmax(0,1fr)] xl:grid-cols-[232px_minmax(0,1fr)_360px] min-[1440px]:grid-cols-[240px_minmax(0,1fr)_380px]'
+            : 'lg:grid-cols-[280px_minmax(0,1fr)]',
+        )}
+      >
+        <aside className="bg-navy text-white lg:sticky lg:top-16 lg:col-start-1 lg:row-start-1 lg:max-h-[calc(100dvh-4.5rem)] lg:self-start lg:overflow-y-auto lg:border-r lg:border-white/10">
+          <div className="flex items-center gap-3 px-4 py-4">
+            <span className="inline-flex shrink-0 rounded-xl bg-white p-1">
+              <Mark className="h-10 w-10" />
+            </span>
             <div className="min-w-0">
               <p className="text-xl font-semibold leading-tight">KaamSetu</p>
-              <p className="font-devanagari text-base text-muted">आवाज़ से रोज़गार</p>
+              <p className="font-devanagari text-base text-saffron">आवाज़ से रोज़गार</p>
             </div>
-            <ConnectionStatus />
           </div>
-          <IdentitySwitcher />
-          {actor ? <PrimaryNav /> : null}
+          <div className="px-4 pb-4">
+            <ConnectionStatus />
+            <IdentitySwitcher />
+            {actor ? <PrimaryNav /> : null}
+          </div>
+        </aside>
+        <div className="min-w-0 lg:col-start-2 lg:row-start-1">
+          <ReadyBanner />
+          <main id="main" className="px-4 py-5 lg:px-6">
+            {children}
+          </main>
         </div>
-      </header>
-      <ReadyBanner />
-      <main id="main" className={cn('mx-auto w-full max-w-3xl px-4 py-5', actor ? 'pb-96' : 'pb-10')}>
-        {children}
-      </main>
+        {actor ? (
+          <VoiceDock collapsed={voiceCollapsed} onCollapsedChange={onCollapsedChange} />
+        ) : null}
+      </div>
     </div>
   )
 }
@@ -46,12 +67,12 @@ function ClockBanner() {
   const when = clock ? formatBusinessTime(clock.business_now) : 'Unavailable'
   const qualifier = clockSource === 'cached' ? 'Cached on this phone' : clockSource === 'unavailable' ? 'Unavailable' : 'Live demo clock'
   return (
-    <div className="sticky top-0 z-40 bg-navy text-paper" data-testid="clock-banner">
-      <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 px-4 py-3">
+    <div className="sticky top-0 z-40 border-b border-white/10 bg-navy text-paper" data-testid="clock-banner">
+      <div className="mx-auto flex max-w-[1720px] flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-2.5">
         <p className="text-base font-semibold">Simulated business time</p>
-        <p className="text-right text-base font-semibold text-saffron">{when}</p>
+        <p className="text-base font-semibold text-saffron">{when}</p>
+        <p className="text-base text-paper/85">{qualifier}</p>
       </div>
-      <p className="px-4 pb-2 text-center text-base text-paper/80">{qualifier}</p>
     </div>
   )
 }
@@ -61,18 +82,20 @@ function ConnectionStatus() {
   const waiting = outbox.filter((entry) => entry.status === 'queued')
   const pending = waiting.reduce((sum, entry) => sum + entry.amountPaise, 0)
   return (
-    <div className="ml-auto flex flex-col items-end gap-1 text-base">
-      <p className="inline-flex items-center gap-1 font-semibold">
+    <div className="mb-4 rounded-xl bg-white/10 px-3 py-2 text-base">
+      <p className="inline-flex items-center gap-2 font-semibold">
         {online ? <Wifi aria-hidden="true" size={18} /> : <WifiOff aria-hidden="true" size={18} />}
         <span>{online ? 'Online' : 'Offline'}</span>
       </p>
       {waiting.length > 0 ? (
-        <button type="button" className="text-left font-semibold text-navy underline" onClick={syncNow}>
+        <button type="button" className="mt-1 block text-left font-semibold text-saffron underline" onClick={syncNow}>
           {formatInr(pending)} waiting to sync
         </button>
       ) : syncState === 'blocked' ? (
-        <span className="font-semibold text-clay">Sync needs attention</span>
-      ) : null}
+        <span className="mt-1 block font-semibold text-amber-100">Sync needs attention</span>
+      ) : (
+        <p className="mt-1 text-white/75">Synthetic demo · not a login</p>
+      )}
     </div>
   )
 }
@@ -84,7 +107,7 @@ function IdentitySwitcher() {
     <fieldset>
       <legend className="mb-2 text-base font-semibold">Who is using the demo?</legend>
       {identitiesError ? (
-        <p className="mb-2 text-base text-clay">
+        <p className="mb-2 text-base text-amber-100">
           {identitiesError}{' '}
           <button type="button" className="font-semibold underline" onClick={retryReady}>
             Retry
@@ -92,19 +115,19 @@ function IdentitySwitcher() {
         </p>
       ) : null}
       {readiness === 'checking' && identities.length === 0 ? <p className="text-base">Loading demo identities…</p> : null}
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2 lg:grid-cols-1">
         {identities.map((identity) => {
           const checked = actor?.id === identity.id
           return (
             <label
               key={identity.id}
               className={cn(
-                'flex min-h-16 cursor-pointer items-center gap-2 rounded-2xl border px-3 py-2 focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-navy',
-                checked ? 'border-navy bg-navy text-white' : 'border-line bg-white text-ink',
+                'flex min-h-12 cursor-pointer items-center gap-2 rounded-xl border px-3 py-2',
+                checked ? 'border-saffron bg-white text-navy' : 'border-white/20 bg-white/10 text-white',
               )}
             >
               <input
-                className="h-5 w-5 shrink-0"
+                className="h-5 w-5 shrink-0 accent-saffron"
                 type="radio"
                 name="demo-identity"
                 value={identity.id}
@@ -114,15 +137,15 @@ function IdentitySwitcher() {
                   navigate('/')
                 }}
               />
-              <span>
+              <span className="min-w-0">
                 <span className="block font-semibold">{identity.display_name}</span>
-                <span className={cn('block', checked ? 'text-saffron' : 'text-muted')}>{roleLabel(identity.role)}</span>
+                <span className={cn('block', checked ? 'text-indigo' : 'text-saffron')}>{roleLabel(identity.role)}</span>
               </span>
             </label>
           )
         })}
       </div>
-      <p className="mt-2 text-base text-muted">Demo only. These are synthetic people, not accounts. Switching is not a login.</p>
+      <p className="mt-2 text-base text-white/80">Demo only. These are synthetic people, not accounts. Switching is not a login.</p>
     </fieldset>
   )
 }
@@ -133,31 +156,41 @@ function PrimaryNav() {
   const items =
     actor.role === 'worker'
       ? [
-          { to: '/', label: 'Home', end: true },
-          { to: '/onboarding', label: 'Profile', end: false },
-          { to: '/earnings', label: 'Earnings', end: false },
+          { to: '/', label: 'Home', end: true, icon: Home },
+          { to: '/onboarding', label: 'Profile', end: false, icon: UserRound },
+          { to: '/earnings', label: 'Earnings', end: false, icon: Wallet },
         ]
       : [
-          { to: '/', label: 'Home', end: true },
-          { to: '/jobs/new', label: 'New request', end: false },
+          { to: '/', label: 'Home', end: true, icon: Home },
+          { to: '/jobs/new', label: 'New request', end: false, icon: Plus },
         ]
   return (
-    <nav aria-label="Primary" className="flex flex-wrap gap-2">
-      {items.map((item) => (
-        <NavLink
-          key={item.to}
-          to={item.to}
-          end={item.end}
-          className={({ isActive }) =>
-            cn(
-              'inline-flex min-h-12 items-center rounded-full px-4 font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-navy',
-              isActive ? 'bg-navy text-white' : 'border border-line bg-white text-ink',
-            )
-          }
-        >
-          {item.label}
-        </NavLink>
-      ))}
+    <nav aria-label="Primary" className="mt-4 flex gap-2 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible">
+      {items.map((item) => {
+        const Icon = item.icon
+        return (
+          <NavLink
+            key={item.to}
+            to={item.to}
+            end={item.end}
+            className={({ isActive }) =>
+              cn(
+                'inline-flex min-h-11 shrink-0 items-center gap-2 rounded-xl px-3 font-semibold',
+                isActive ? 'bg-saffron text-ink' : 'text-white hover:bg-white/10',
+              )
+            }
+          >
+            <Icon aria-hidden="true" size={18} />
+            {item.label}
+          </NavLink>
+        )
+      })}
+      {actor.role === 'worker' ? (
+        <p className="hidden items-start gap-2 px-1 pt-2 text-white/70 lg:flex">
+          <Briefcase aria-hidden="true" size={16} className="mt-1 shrink-0" />
+          <span>Jobs, cash, and your public profile stay on this side of the demo.</span>
+        </p>
+      ) : null}
     </nav>
   )
 }
@@ -172,10 +205,11 @@ function ReadyBanner() {
       </p>
     )
   }
+  if (readiness !== 'unavailable' && !syncMessage && blocked.length === 0) return null
   return (
-    <div className="mx-auto flex max-w-3xl flex-col gap-2 px-4 pt-4">
+    <div className="flex flex-col gap-2 px-4 pt-4 lg:px-6">
       {readiness === 'unavailable' ? (
-        <div className="flex flex-col gap-3 rounded-3xl border border-clay bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-3 rounded-2xl border border-clay bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
           <p>
             <span className="font-semibold">KaamSetu is not reachable.</span> {readinessError} The app stays open. Private
             actions wait until the server is ready. Nothing is being simulated.
@@ -186,9 +220,9 @@ function ReadyBanner() {
           </Button>
         </div>
       ) : null}
-      {syncMessage ? <p className="rounded-2xl border border-saffron bg-amber-50 px-3 py-3">{syncMessage}</p> : null}
+      {syncMessage ? <p className="rounded-xl border border-saffron bg-amber-50 px-3 py-3">{syncMessage}</p> : null}
       {blocked.map((entry) => (
-        <div key={entry.key} className="rounded-2xl border border-saffron bg-amber-50 px-3 py-3">
+        <div key={entry.key} className="rounded-xl border border-saffron bg-amber-50 px-3 py-3">
           <p>{entry.blockedReason}</p>
           <Button variant="quiet" className="mt-2" onClick={() => void dismissBlocked(entry.key)}>
             Dismiss notice

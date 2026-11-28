@@ -3,8 +3,8 @@
 @tailwind utilities;
 
 :root {
-  color: #142033;
-  background: #f3eee6;
+  color: #122033;
+  background: #f4efe6;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
 }
@@ -12,12 +12,6 @@
 body {
   margin: 0;
   min-height: 100dvh;
-}
-
-main a,
-main button {
-  scroll-margin-top: 6rem;
-  scroll-margin-bottom: 22rem;
 }
 
 button,
@@ -29,5 +23,98 @@ textarea {
 
 ::selection {
   background: #f0b429;
-  color: #142033;
+  color: #122033;
+}
+
+:focus-visible {
+  outline: 2px solid #f0b429;
+  outline-offset: 2px;
+}
+
+main a,
+main button {
+  scroll-margin-top: 5rem;
+  scroll-margin-bottom: 1.5rem;
+}
+
+@media (max-width: 1279.98px) {
+  [data-voice='open'] #main {
+    padding-bottom: calc(min(24rem, 56dvh) + 1.25rem);
+  }
+
+  [data-voice='open'] main a,
+  [data-voice='open'] main button {
+    scroll-margin-bottom: 16rem;
+  }
+
+  [data-voice='collapsed'] #main {
+    padding-bottom: 5.75rem;
+  }
+}
+
+.job-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+@media (min-width: 1440px) {
+  .job-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 18.5rem;
+    align-items: start;
+  }
+
+  .job-timeline {
+    position: sticky;
+    top: 4.5rem;
+  }
+}
+
+@keyframes mic-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(240, 180, 41, 0.55);
+  }
+  100% {
+    box-shadow: 0 0 0 14px rgba(240, 180, 41, 0);
+  }
+}
+
+@keyframes mic-speak {
+  0% {
+    box-shadow: 0 0 0 0 rgba(16, 40, 72, 0.35);
+  }
+  100% {
+    box-shadow: 0 0 0 14px rgba(16, 40, 72, 0);
+  }
+}
+
+.mic-live {
+  animation: mic-pulse 1.4s ease-out infinite;
+}
+
+.mic-speak {
+  animation: mic-speak 1.2s ease-out infinite;
+}
+
+.mic-busy {
+  opacity: 0.72;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .mic-live,
+  .mic-speak,
+  .mic-busy {
+    animation: none;
+    opacity: 1;
+  }
 }

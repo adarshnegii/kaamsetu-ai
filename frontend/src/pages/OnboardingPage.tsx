@@ -94,6 +94,7 @@ function OnboardingBody({
   if (profile?.status === 'published') {
     return (
       <div className="flex flex-col gap-4">
+        <p className="font-semibold text-grove">Profile published</p>
         <h1 className="text-3xl font-semibold">Your profile is live</h1>
         <ProfileSummary profile={profile} businessNow={clock?.business_now ?? null} />
         <Link className="inline-flex min-h-12 items-center font-semibold text-navy underline" to={`/workers/${actor.id}`}>
@@ -105,6 +106,7 @@ function OnboardingBody({
 
   return (
     <div className="flex flex-col gap-4">
+      <p className="font-semibold text-indigo">Worker workspace</p>
       <h1 className="text-3xl font-semibold">Introduce yourself</h1>
       <p className="text-lg">
         Example: Main Suresh hoon, Koramangala mein plumber hoon, aath saal ka experience hai, visit charge teen sau

@@ -3,10 +3,10 @@ import { useEffect, useState } from 'react'
 import { useApp } from '../context/AppProvider'
 import { useScreenVoice, useVoice } from '../context/VoiceProvider'
 import { useActorQuery } from '../hooks/useActorQuery'
-import { resultJobId, jobStatusLabel, localityLabel, professionLabel } from '../lib/labels'
+import { resultJobId, jobStatusLabel, jobStatusTone, localityLabel, professionLabel } from '../lib/labels'
 import { eveningWindow, formatWindow } from '../lib/time'
 import { LOCALITIES, PROFESSIONS, type Locality, type Profession } from '../types/api'
-import { Button, Card, ErrorBlock, Field, LoadingBlock, Notice, SelectInput, StatusPill, TextArea } from '../components/ui'
+import { Button, Card, EmptyState, ErrorBlock, Field, LoadingBlock, Notice, SelectInput, StatusPill, TextArea } from '../components/ui'
 
 export function CustomerHome() {
   const { actor } = useApp()
@@ -46,15 +46,18 @@ function CustomerHomeBody() {
   if (!actor) return null
 
   return (
-    <div className="flex flex-col gap-4">
-      <h1 id="request" className="text-3xl font-semibold">
-        What should we get done?
-      </h1>
-      <p className="text-lg">
-        Speak or type the request, then confirm it. Example: Indiranagar mein aaj shaam kitchen pipe repair ke liye
-        plumber chahiye.
-      </p>
-      <Card>
+    <div className="flex flex-col gap-5">
+      <div>
+        <p className="font-semibold text-indigo">Customer workspace</p>
+        <h1 id="request" className="text-3xl font-semibold">
+          What should we get done?
+        </h1>
+        <p className="mt-1 text-lg">
+          Speak or type the request, then confirm it. Example: Indiranagar mein aaj shaam kitchen pipe repair ke liye
+          plumber chahiye.
+        </p>
+      </div>
+      <Card emphasis>
         <form
           className="flex flex-col gap-4"
           onSubmit={(event) => {
@@ -109,7 +112,9 @@ function CustomerHomeBody() {
               : 'Waiting for the demo clock to set today’s evening window.'}
           </p>
           {formError ? <Notice tone="warn">{formError}</Notice> : null}
-          <Button type="submit">Prepare request</Button>
+          <Button type="submit" variant="accent">
+            Prepare request
+          </Button>
         </form>
       </Card>
       <section className="flex flex-col gap-3">
@@ -119,15 +124,26 @@ function CustomerHomeBody() {
           <ErrorBlock message={jobs.state.message} onRetry={jobs.reload} />
         ) : null}
         {jobs.state.status === 'ready' && jobs.state.fromCache ? <Notice tone="warn">Showing a saved copy from this phone.</Notice> : null}
-        {jobs.state.status === 'ready' && jobs.state.data.items.length === 0 ? <p>No requests yet.</p> : null}
-        {jobs.state.status === 'ready'
-          ? jobs.state.data.items.map((job) => (
-              <Link key={job.id} to={`/jobs/${job.id}`} className="rounded-3xl border border-line bg-white p-4">
-                <span className="block text-lg font-semibold">{job.description}</span>
-                <StatusPill>{jobStatusLabel(job.status)}</StatusPill>
-              </Link>
-            ))
-          : null}
+        {jobs.state.status === 'ready' && jobs.state.data.items.length === 0 ? (
+          <EmptyState
+            title="No requests yet."
+            suggestion="Indiranagar mein aaj shaam kitchen pipe repair ke liye plumber chahiye."
+          />
+        ) : null}
+        <div className="grid gap-3 xl:grid-cols-2">
+          {jobs.state.status === 'ready'
+            ? jobs.state.data.items.map((job) => (
+                <Link
+                  key={job.id}
+                  to={`/jobs/${job.id}`}
+                  className="flex items-start justify-between gap-3 rounded-2xl border border-line bg-surface p-4 shadow-card hover:border-indigo"
+                >
+                  <span className="block text-lg font-semibold">{job.description}</span>
+                  <StatusPill tone={jobStatusTone(job.status)}>{jobStatusLabel(job.status)}</StatusPill>
+                </Link>
+              ))
+            : null}
+        </div>
       </section>
     </div>
   )
