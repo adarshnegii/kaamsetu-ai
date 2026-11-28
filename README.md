@@ -1,17 +1,19 @@
 # KaamSetu AI — Awaaz Se Rozgaar
 
-KaamSetu is a planned voice-first service marketplace and business management tool for India's informal skilled workforce. The Round 2 prototype centers on Suresh, a plumber who publishes a profile, negotiates and completes a booking, records a partial cash payment and asks for his outstanding balance.
+Voice-assisted booking and cash tracking for synthetic workers and customers. The prototype runs locally using one backend, one frontend and persistent SQLite.
 
-**Status: Foundation stage.** This repository contains architecture and product documentation. Application code and Docker Compose setup are pending. The planned startup command is `docker compose up --build`, with no keys or local environment file required.
+## Run
 
-The planned frontend uses React, Vite, TypeScript, Tailwind and Lucide, with browser speech and IndexedDB. FastAPI, SQLAlchemy and SQLite provide a versioned API and persistent storage. A deterministic multilingual parser proposes actions, with an optional cloud adapter. Demo identity switching uses synthetic identities and contacts and is not production authentication.
+```sh
+docker compose up --build
+```
 
-The planned recording uses desktop Chrome on localhost, with editable text available throughout. Fresh demo data starts at 15:30 IST on the fixed seed date. A confirmed participant action advances simulated business time to a booked slot start, and completion has its own confirmation. Restarts preserve the clock and demo progress. Once Compose is implemented, `docker compose down -v` will delete the demo volume and is reserved for an intentional reset.
+Open **http://127.0.0.1:8080** in desktop Chrome. Compose starts without an environment file or API keys. Set `KAAMSETU_PORT` if 8080 is already in use. The revised prototype uses a fresh named SQLite volume, `realtime-demo-data`. Any earlier volume and its records remain on disk.
 
-- [Product spec](docs/PRODUCT_SPEC.md)
-- [Architecture](docs/ARCHITECTURE.md)
-- [Data model](docs/DATA_MODEL.md)
-- [API contract](docs/API_CONTRACT.md)
-- [Demo script](docs/DEMO_SCRIPT.md)
-- [Implementation plan](docs/IMPLEMENTATION_PLAN.md)
-- [Agent instructions](AGENTS.md)
+- Pick **Suresh** and open onboarding. Start voice onboarding or type answers in the assistant. Review and confirm publication.
+- Pick **Meera** and create a request for the next three hours or an explicitly dated IST window. The description supports browser dictation and editable text.
+- Pick **Asha** and open **Demo booking · Bathroom tap repair**. Its slot has already passed. Confirm completion, record ₹500 cash, create a reminder draft, then review and confirm sending. Pick Meera to see the ₹100 reminder and open the associated job.
+
+Browser recognition and synthesis depend on available browser and operating-system capabilities. The editable fields also accept text from external dictation tools such as Wispr Flow. Demo identities are synthetic and intended for localhost.
+
+See the [demo script](docs/DEMO_SCRIPT.md), [architecture](docs/ARCHITECTURE.md) and [API contract](docs/API_CONTRACT.md).

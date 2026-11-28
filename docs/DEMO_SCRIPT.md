@@ -1,40 +1,23 @@
 # Demo script
 
-## Seed and run setup
+## Start
 
-Use a clean demo database or a fresh Compose project and volume. Keep the original volume for persistence testing. Use the fixed seed date 2030-01-15 in Asia/Kolkata. Insert missing fixtures by stable ID and preserve every existing record. A fresh volume initializes the simulated business clock at 15:30 IST. Restart keeps the clock and records. Use `docker compose down -v` only for an intentional destructive reset. All seeded windows below are local. Reuse stable fixture IDs so a restart preserves progress. The two seeded requests are browseable examples. The golden request is created during the demo.
-
-| Worker | Status | Profession, experience, base | Confirmed areas | Today availability | Visit fee |
-| --- | --- | --- | --- | --- | --- |
-| worker_suresh (Suresh) | draft | Unset until onboarding | Empty | Empty | Unset |
-| worker_asha (Asha) | published | plumber, 5 years, hsr_layout | hsr_layout | 17:00–20:00 | 25000 paise |
-| worker_ravi (Ravi) | published | electrician, 6 years, indiranagar | indiranagar | 17:00–20:00 | 20000 paise |
-
-Meera (`customer_meera`) owns both seeded `requested` jobs. Use `demo-worker-contact` for Suresh and `demo-customer-contact` for Meera. Other worker contacts can be null.
-
-| Job ID | Description | Profession | Area | Today window |
-| --- | --- | --- | --- | --- |
-| seed_job_tap | Leaking bathroom tap | plumber | hsr_layout | 17:00–20:00 |
-| seed_job_switch | Replace kitchen switch | electrician | indiranagar | 17:00–20:00 |
-
-Record in desktop Chrome on localhost. Keep the “Simulated business time” banner visible throughout. The seeded time stays at 15:30 IST until the confirmed clock advance. Use the editable input for any line, including dictation through Wispr Flow. Press the explicit confirmation control after each valid mutation readback unless the script calls for correction first.
+Run `docker compose up --build` and open `http://127.0.0.1:8080` in desktop Chrome. Compose uses a separate revised volume and restarts retain progress. Start with synthetic Suresh, Asha and Meera. Use a separate Compose project and a free `KAAMSETU_PORT` for a fresh rehearsal.
 
 ## Three-minute submission video
 
-| Video time | Operator actions and exact example input | Expected UI and persisted outcome |
-| --- | --- | --- |
-| 0:00–0:32 | As Suresh, “Main Suresh hoon, Koramangala mein plumber hoon, aath saal ka experience hai, visit charge teen sau rupaye.” Answer “Koramangala aur Indiranagar” and “Aaj shaam 5 se 8 baje.” Play the summary, interrupt it, review and confirm publish. | Missing service areas and availability are prompted sequentially. Published profile shows 8 years, the two areas and ₹300. Open its public link. |
-| 0:32–0:58 | As Meera, “Indiranagar mein aaj shaam kitchen pipe repair ke liye plumber chahiye.” Confirm, invite Suresh and switch roles. As Suresh, “Aaj 5 baje aa sakta hoon.” As Meera, confirm the proposed slot through the job screen. | New request becomes invited, then slot_proposed, then slot_confirmed. Suresh is the only match. Slot is 17:00–18:00 IST. |
-| 0:58–1:36 | As Suresh in the quote context, enter “500 ya 750” and show the clarification. Then “500 rupaye”, “500 nahi, 750” and “iska amount 700 kar do” before pressing confirm. As Meera, “600 rupaye offer karungi” and confirm the counter. As Suresh, accept and confirm the latest quote. | Clarification produces no quote. Older action proposals become superseded. Only ₹700 and ₹600 quote revisions persist. After Meera confirms the counter, the ₹700 revision is superseded, the ₹600 revision is pending and the job remains slot_confirmed. Suresh’s acceptance of the ₹600 revision books the job, inclusive of ₹300. |
-| 1:36–2:00 | Confirm contact sharing in each role. As Suresh, confirm “Advance simulated time to slot start” using the job control. Then say “Kaam ho gaya” and confirm completion separately. | Contact stays hidden after the first consent and appears after the second. The banner moves to 17:00 IST. Job moves to completed. Worker outstanding is ₹600. |
-| 2:00–2:30 | As Suresh, “500 rupaye cash mile.” Wait for readback, disconnect, then confirm. Reconnect under Suresh before simulated expiry. | Offline badge and pending receipt appear. Confirmed outstanding remains ₹600 while offline. Replay creates a single 50000-paise receipt and shows ₹100 after refresh. Repeat the same confirmation request during rehearsal to verify no extra receipt. |
-| 2:30–3:00 | As Meera, submit five stars with the typed comment “Arrived on time”. As Suresh, “Mera kitna paisa pending hai?” Then “Payment reminder ka draft banao.” Confirm creation, review the preview and approve it. | One review linked to the completed job. Actual pending amount is ₹100. Draft amount is 10000 paise and status becomes approved. No delivery is shown. |
+| Time | Show | Expected |
+|---|---|---|
+| 0:00–0:40 | Choose Suresh and start voice onboarding. Say “My name is Suresh, plumber based in Koramangala, eight years experience, visit fee 300 rupees, serving Koramangala and Indiranagar; available now.” Review and confirm. | A published profile with service areas and charge. |
+| 0:40–1:15 | Choose Meera, open the customer workspace, dictate or type “Leaking kitchen pipe”, choose Indiranagar and a future IST window or immediate service, and confirm. Open matches. | A dated request and matching worker when the published availability overlaps. |
+| 1:15–2:30 | Choose Asha and open **Demo booking · Bathroom tap repair**. Explain this was seeded with a past slot and ₹600 agreed price. Confirm completion and record ₹500 cash, then ask “Mera kitna paisa pending hai?” | Actual server time makes completion eligible. Outstanding becomes ₹100. |
+| 2:30–3:00 | Prepare and confirm the reminder draft, review and confirm sending, then switch to Meera and open the reminder. | One in-app reminder linked to the same completed booking. |
 
-Optional rehearsal after capture: from job detail, explicitly reverse the ₹500 cash receipt, observe one reversal and ₹600 outstanding, then confirm a fresh ₹500 receipt to return to ₹100. Check the historical approved draft remains visible with its original snapshot. In an offline failure rehearsal, use a controlled backend clock fixture for expiry, or change the job from another browser session before replay. Verify the queue asks for a fresh online confirmation and creates no receipt.
+For the offline rehearsal, disconnect after cash preparation, confirm locally, reconnect before expiry, and verify exactly one receipt posts. Keep the actual recording time separate from the seeded job's past date.
 
 ## Normative voice fixtures
 
-Run with the deterministic adapter and the fixed seed snapshot. Suresh is `worker_suresh` (worker), Meera is `customer_meera` (customer). The fixture aliases `job_1`, `quote_1`, `P500` and `P750` stand for the IDs returned by the corresponding preceding actions. In the table, contexts and payloads are JSON objects. Use `hi-Latn` for the main sequence. Context notation `intent:publish_profile`, `profile_input:PROFILE_BASE` denotes the object with those two keys and the expanded profile fragment as the second value. Clarification payloads are `partial_payload`; for a read, the object is response `data`. The clarification column gives the required field and meaning of `prompt`; wording may be localized. Each utterance gets a new preparation key.
+These historical checkpoints are exercised by the deterministic backend fixture, whose clock is controlled by the tests. The live demo follows the recording above. Suresh is `worker_suresh` (worker), Meera is `customer_meera` (customer). The fixture aliases `job_1`, `quote_1`, `P500` and `P750` stand for the IDs returned by the corresponding preceding actions. In the table, contexts and payloads are JSON objects. Use `hi-Latn` for the main sequence. Context notation `intent:publish_profile`, `profile_input:PROFILE_BASE` denotes the object with those two keys and the expanded profile fragment as the second value. Clarification payloads are `partial_payload`; for a read, the object is response `data`. The clarification column gives the required field and meaning of `prompt`; wording may be localized. Each utterance gets a new preparation key.
 
 Profile context aliases are complete JSON fragments to place under `context.profile_input`:
 
@@ -53,12 +36,12 @@ Profile context aliases are complete JSON fragments to place under `context.prof
 | 500 nahi, 750 | Suresh / worker | `{"job_id":"job_1","intent":"propose_quote","pending_proposal_id":"P500"}` | proposal | propose_quote | `{"job_id":"job_1","amount_paise":75000}` | — | Required to execute; withhold in demo | If confirmed, pending ₹750 quote; in demo P750 supersedes P500 during preparation |
 | iska amount 700 kar do | Suresh / worker | `{"job_id":"job_1","intent":"propose_quote","pending_proposal_id":"P750"}` | proposal | propose_quote | `{"job_id":"job_1","amount_paise":70000}` | — | Yes | P750 superseded in preparation; pending quote_1 at ₹700 after confirm, job slot_confirmed |
 | 600 rupaye offer karungi | Meera / customer | `{"job_id":"job_1","intent":"counter_quote"}`; latest pending quote_1 | proposal | counter_quote | `{"job_id":"job_1","quotation_id":"quote_1","amount_paise":60000}` | — | Yes | quote_1 superseded; quote_2 pending at ₹600; job slot_confirmed |
-| Kaam ho gaya | Suresh / worker | `{"job_id":"job_1"}`; booked, simulated time 17:00 | proposal | complete_job | `{"job_id":"job_1"}` | — | Yes | Job completed; ₹600 outstanding |
+| Kaam ho gaya | Suresh / worker | `{"job_id":"job_1"}`; booked, fixture time 17:00 | proposal | complete_job | `{"job_id":"job_1"}` | — | Yes | Job completed; ₹600 outstanding |
 | 500 rupaye cash mile. | Suresh / worker | `{"job_id":"job_1"}`; completed, ₹600 outstanding | proposal | record_cash | `{"job_id":"job_1","amount_paise":50000}` | — | Yes, queued offline in demo | One receipt; ₹100 outstanding after replay |
 | Mera kitna paisa pending hai? | Suresh / worker | `{}` after receipt | read_result | read_outstanding | `{"outstanding_paise":10000}` | — | No | No mutation |
 | Payment reminder ka draft banao. | Suresh / worker | `{"job_id":"job_1"}`; completed, ₹100 outstanding | proposal | create_reminder_draft | `{"job_id":"job_1"}` | — | Yes | Draft created for 10000 paise, status draft |
 
-Invitation, slot confirmation, acceptance of quote_2, consent, clock advance, review and reminder approval use explicit form actions. “Arrived on time” is typed review content. “Advance simulated time to slot start” is a UI control label.
+Invitation, slot confirmation, acceptance of quote_2, consent, review and reminder sending use explicit form actions. “Arrived on time” is typed review content. Tests control the fixture clock directly or through the legacy test-only action.
 
 ### Required parser variations and rejection fixtures
 
