@@ -4,12 +4,13 @@ import { useApp } from '../context/AppProvider'
 import { useScreenVoice, useVoice } from '../context/VoiceProvider'
 import { useActorQuery } from '../hooks/useActorQuery'
 import { humanApiError } from '../lib/api/errors'
-import { jobStatusLabel, localityLabel, professionLabel, roleLabel } from '../lib/labels'
+import { jobStatusLabel, jobStatusTone, localityLabel, professionLabel, roleLabel } from '../lib/labels'
 import { formatInr, rupeesToPaise } from '../lib/money'
 import { sanitizeJob } from '../lib/sanitize'
 import { formatWindow, isStrictlyAfter, slotOnRequestedDay } from '../lib/time'
 import { screenContextForJob } from '../lib/voice/context'
 import type { JobDetail, MatchItem } from '../types/api'
+import { JobTimeline } from '../components/JobTimeline'
 import { Button, Card, ErrorBlock, Field, LoadingBlock, Notice, StatusPill, TextArea, TextInput } from '../components/ui'
 
 export function JobDetailPage() {
@@ -33,16 +34,20 @@ function JobBody({ job, fromCache }: { job: JobDetail; fromCache: boolean }) {
   if (!actor) return null
   const pendingForJob = outbox.filter((entry) => entry.jobId === job.id && entry.status === 'queued')
   const businessNow = clock?.business_now ?? null
+  const accepted =
+    job.quotations.find((quote) => quote.id === job.accepted_quotation_id) ??
+    job.quotations.find((quote) => quote.status === 'accepted')
   const slotReady = Boolean(job.slot_start_at && businessNow && !isStrictlyAfter(job.slot_start_at, businessNow))
   const slotInFuture = Boolean(job.slot_start_at && businessNow && isStrictlyAfter(job.slot_start_at, businessNow))
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="job-layout">
+    <div className="flex min-w-0 flex-col gap-4">
       <div>
         <p className="text-base font-semibold text-muted">{professionLabel(job.profession)} · {localityLabel(job.service_area)}</p>
         <h1 className="text-3xl font-semibold">{job.description}</h1>
         <div className="mt-2">
-          <StatusPill>{jobStatusLabel(job.status)}</StatusPill>
+          <StatusPill tone={jobStatusTone(job.status)}>{jobStatusLabel(job.status)}</StatusPill>
         </div>
       </div>
       {fromCache ? <Notice tone="warn">Showing a saved copy. Contact details and reminder text stay hidden until you are online.</Notice> : null}
@@ -52,6 +57,7 @@ function JobBody({ job, fromCache }: { job: JobDetail; fromCache: boolean }) {
         <p>Requested: {formatWindow(job.requested_start_at, job.requested_end_at, businessNow)}</p>
         {job.slot_start_at && job.slot_end_at ? <p>Slot: {formatWindow(job.slot_start_at, job.slot_end_at, businessNow)}</p> : null}
         {job.visit_fee_paise !== null ? <p>Visit charge included in the price: {formatInr(job.visit_fee_paise)}</p> : null}
+        {accepted ? <p>Agreed price {formatInr(accepted.amount_paise)}</p> : null}
         {actor.role === 'worker' && job.outstanding_paise !== null ? (
           <p className="mt-2 text-2xl font-semibold">Outstanding {formatInr(job.outstanding_paise)}</p>
         ) : null}
@@ -107,6 +113,13 @@ function JobBody({ job, fromCache }: { job: JobDetail; fromCache: boolean }) {
       {job.status === 'completed' ? <ReviewPanel job={job} /> : null}
       {job.status === 'completed' && actor.role === 'worker' ? <ReminderPanel job={job} fromCache={fromCache} /> : null}
     </div>
+    <JobTimeline
+      job={job}
+      customerName={nameOf(identities, job.customer_id)}
+      workerName={job.worker_id ? nameOf(identities, job.worker_id) : null}
+      businessNow={businessNow}
+    />
+    </div>
   )
 }
 
@@ -142,7 +155,7 @@ function Matches({ job }: { job: JobDetail }) {
       {items === null && !error ? <LoadingBlock label="Finding workers…" /> : null}
       {items && items.length === 0 ? <p>No published worker fits this profession, area, and time.</p> : null}
       {items?.map((match) => (
-        <Card key={match.worker_id}>
+        <Card key={match.worker_id} emphasis>
           <h3 className="text-xl font-semibold">{match.display_name}</h3>
           <p>Visit charge {formatInr(match.visit_fee_paise)}</p>
           <div className="mt-3 flex flex-wrap gap-2">
@@ -169,7 +182,7 @@ function SlotPanel({ job }: { job: JobDetail }) {
   if (!actor) return null
   if (job.status === 'invited' && actor.role === 'worker') {
     return (
-      <Card>
+      <Card emphasis>
         <h2 className="text-xl font-semibold">Propose a time</h2>
         <p className="mt-1">Say “Aaj 5 baje aa sakta hoon”, or pick a time inside the request window. The slot is one hour.</p>
         <Field label="Start time">
@@ -194,7 +207,7 @@ function SlotPanel({ job }: { job: JobDetail }) {
   }
   if (job.status === 'slot_proposed' && actor.role === 'customer' && job.slot_start_at && job.slot_end_at) {
     return (
-      <Card>
+      <Card emphasis>
         <h2 className="text-xl font-semibold">Confirm this time</h2>
         <p className="mt-1">{formatWindow(job.slot_start_at, job.slot_end_at, null)}</p>
         <PrepareButton
@@ -224,7 +237,10 @@ function QuotePanel({ job }: { job: JobDetail }) {
       <h2 className="text-2xl font-semibold">Price</h2>
       {job.quotations.length === 0 ? <p>No quotation yet.</p> : null}
       {job.quotations.map((quote) => (
-        <Card key={quote.id}>
+        <Card
+          key={quote.id}
+          className={quote.status === 'pending' ? 'border-amber-300' : quote.status === 'accepted' ? 'border-grove' : undefined}
+        >
           <p className="text-lg font-semibold">
             {formatInr(quote.amount_paise)} · revision {quote.revision}
           </p>
@@ -235,7 +251,7 @@ function QuotePanel({ job }: { job: JobDetail }) {
       ))}
       {pending && pending.proposed_by_role === actor.role ? <p>Waiting for the other person to accept or counter.</p> : null}
       {canPropose || canCounter ? (
-        <Card>
+        <Card emphasis>
           <Field label={canCounter ? 'Counteroffer in rupees' : 'Quotation in rupees'} hint="The visit charge is included, not added on top.">
             <TextInput inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} />
           </Field>
@@ -278,7 +294,7 @@ function ConsentPanel({ job, fromCache }: { job: JobDetail; fromCache: boolean }
   if (!actor) return null
   const mine = actor.role === 'worker' ? job.worker_contact_consented_at : job.customer_contact_consented_at
   return (
-    <Card>
+    <Card emphasis={!mine}>
       <h2 className="text-xl font-semibold">Contact</h2>
       {fromCache ? <p className="mt-2">Contact details are not saved on this phone.</p> : null}
       {!fromCache && job.counterparty_contact ? (
@@ -304,10 +320,15 @@ function LedgerPanel({ job }: { job: JobDetail }) {
   const reversed = new Set(
     job.transactions.map((transaction) => transaction.reverses_transaction_id).filter((id): id is string => Boolean(id)),
   )
+  const recordedNet = job.transactions.reduce(
+    (sum, transaction) => sum + (transaction.kind === 'cash_receipt' ? transaction.amount_paise : -transaction.amount_paise),
+    0,
+  )
   return (
     <section className="flex flex-col gap-3">
       <h2 className="text-2xl font-semibold">Cash</h2>
       <p>Say “500 rupaye cash mile”, check the readback, then confirm. Outstanding updates only after KaamSetu accepts it.</p>
+      {job.transactions.length > 0 ? <p className="text-lg font-semibold">Net recorded in this ledger {formatInr(recordedNet)}</p> : null}
       {job.transactions.length === 0 ? <p>No cash recorded yet.</p> : null}
       {job.transactions.map((transaction) => (
         <Card key={transaction.id}>
@@ -326,7 +347,7 @@ function LedgerPanel({ job }: { job: JobDetail }) {
           ) : null}
         </Card>
       ))}
-      <Card>
+      <Card emphasis>
         <Field label="Cash received, in rupees">
           <TextInput inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} />
         </Field>
