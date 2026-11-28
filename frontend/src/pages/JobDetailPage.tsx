@@ -8,7 +8,7 @@ import { jobStatusLabel, jobStatusTone, localityLabel, professionLabel, roleLabe
 import { formatInr, rupeesToPaise } from '../lib/money'
 import { isPendingReceipt, isSyncingReceipt, sumPaise } from '../lib/offline/policy'
 import { sanitizeJob } from '../lib/sanitize'
-import { formatWindow, isStrictlyAfter, slotOnRequestedDay } from '../lib/time'
+import { formatWindow, isStrictlyAfter, kolkataInputs, scheduledInstant } from '../lib/time'
 import { screenContextForJob } from '../lib/voice/context'
 import type { JobDetail, MatchItem } from '../types/api'
 import { JobTimeline } from '../components/JobTimeline'
@@ -31,7 +31,7 @@ export function JobDetailPage() {
 }
 
 function JobBody({ job, fromCache }: { job: JobDetail; fromCache: boolean }) {
-  const { actor, clock, identities, online, outbox } = useApp()
+  const { actor, clock, identities, outbox } = useApp()
   if (!actor) return null
   const forJob = outbox.filter((entry) => entry.jobId === job.id)
   const pendingForJob = forJob.filter(isPendingReceipt)
@@ -41,7 +41,6 @@ function JobBody({ job, fromCache }: { job: JobDetail; fromCache: boolean }) {
     job.quotations.find((quote) => quote.id === job.accepted_quotation_id) ??
     job.quotations.find((quote) => quote.status === 'accepted')
   const slotReady = Boolean(job.slot_start_at && businessNow && !isStrictlyAfter(job.slot_start_at, businessNow))
-  const slotInFuture = Boolean(job.slot_start_at && businessNow && isStrictlyAfter(job.slot_start_at, businessNow))
 
   return (
     <div className="job-layout">
@@ -81,28 +80,10 @@ function JobBody({ job, fromCache }: { job: JobDetail; fromCache: boolean }) {
       <SlotPanel job={job} />
       <QuotePanel job={job} />
       {job.status === 'booked' || job.status === 'completed' ? <ConsentPanel job={job} fromCache={fromCache} /> : null}
-      {job.status === 'booked' ? (
-        <Card>
-          <h2 className="text-xl font-semibold">Simulated time</h2>
-          {slotInFuture && online ? (
-            <PrepareButton
-              className="mt-3"
-              label="Advance simulated time to slot start"
-              onPrepare={(prepare) => prepare({ kind: 'advance_demo_clock', payload: { job_id: job.id } })}
-            />
-          ) : (
-            <p className="mt-2">
-              {slotInFuture
-                ? 'Advancing the clock needs a connection. The job stays booked either way.'
-                : 'The demo clock is already at or after the slot, or the clock is unavailable.'}
-            </p>
-          )}
-        </Card>
-      ) : null}
       {job.status === 'booked' && actor.role === 'worker' ? (
         <Card>
           <h2 className="text-xl font-semibold">Completion</h2>
-          <p className="mt-1">Say “Kaam ho gaya”, then confirm. Completion is separate from moving the clock.</p>
+          <p className="mt-1">Say “Kaam ho gaya”, then confirm. </p>
           {slotReady ? (
             <PrepareButton
               className="mt-3"
@@ -110,7 +91,7 @@ function JobBody({ job, fromCache }: { job: JobDetail; fromCache: boolean }) {
               onPrepare={(prepare) => prepare({ kind: 'complete_job', payload: { job_id: job.id } })}
             />
           ) : (
-            <p className="mt-2">Completion opens when simulated time reaches the slot start.</p>
+            <p className="mt-2">Completion opens when the booked slot starts.</p>
           )}
         </Card>
       ) : null}
@@ -187,12 +168,16 @@ function SlotPanel({ job }: { job: JobDetail }) {
   const { actor } = useApp()
   const [time, setTime] = useState('17:00')
   const [error, setError] = useState<string | null>(null)
+  const [date, setDate] = useState('')
   if (!actor) return null
   if (job.status === 'invited' && actor.role === 'worker') {
     return (
       <Card emphasis>
         <h2 className="text-xl font-semibold">Propose a time</h2>
         <p className="mt-1">Say “Aaj 5 baje aa sakta hoon”, or pick a time inside the request window. The slot is one hour.</p>
+        <Field label="Slot date (IST)">
+          <TextInput type="date" value={date || kolkataInputs(job.requested_start_at).date} onChange={(event) => setDate(event.target.value)} />
+        </Field>
         <Field label="Start time">
           <TextInput type="time" value={time} onChange={(event) => setTime(event.target.value)} />
         </Field>
@@ -201,7 +186,7 @@ function SlotPanel({ job }: { job: JobDetail }) {
           className="mt-3"
           label="Prepare time proposal"
           onPrepare={(prepare) => {
-            const slot = slotOnRequestedDay(job.requested_start_at, time)
+            const slot = scheduledInstant(date || kolkataInputs(job.requested_start_at).date, time)
             if (!slot) {
               setError('Choose a valid start time.')
               return
@@ -268,7 +253,7 @@ function QuotePanel({ job }: { job: JobDetail }) {
             className="mt-3"
             label={canCounter ? 'Prepare counteroffer' : 'Prepare quotation'}
             onPrepare={(prepare) => {
-              const paise = rupeesToPaise(amount)
+              const paise = rupeesToPaise(amount, true)
               if (paise === null) {
                 setError('Enter a rupee amount such as 700 or 600.50.')
                 return
@@ -324,7 +309,10 @@ function ConsentPanel({ job, fromCache }: { job: JobDetail; fromCache: boolean }
 
 function LedgerPanel({ job }: { job: JobDetail }) {
   const [amount, setAmount] = useState('')
-  const [error, setError] = useState<string | null>(null)
+  const paise = rupeesToPaise(amount)
+  const outstanding = job.outstanding_paise ?? 0
+  const error = paise === null ? (amount ? 'Enter a positive amount in rupees with up to two decimal places.' : null)
+    : paise > outstanding ? `Enter at most ${formatInr(outstanding)}, the amount still outstanding.` : null
   const reversed = new Set(
     job.transactions.map((transaction) => transaction.reverses_transaction_id).filter((id): id is string => Boolean(id)),
   )
@@ -363,13 +351,9 @@ function LedgerPanel({ job }: { job: JobDetail }) {
         <PrepareButton
           className="mt-3"
           label="Prepare cash receipt"
+          disabled={paise === null || paise > outstanding}
           onPrepare={(prepare) => {
-            const paise = rupeesToPaise(amount)
-            if (paise === null) {
-              setError('Enter the rupees you received, such as 500.')
-              return
-            }
-            setError(null)
+            if (paise === null || paise > outstanding) return
             return prepare({ kind: 'record_cash', payload: { job_id: job.id, amount_paise: paise } })
           }}
         />
@@ -422,7 +406,7 @@ function ReviewPanel({ job }: { job: JobDetail }) {
             setError('Choose a rating from 1 to 5.')
             return
           }
-          if (trimmed.length > 500) {
+          if ([...trimmed].length > 500) {
             setError('Keep the comment within 500 characters.')
             return
           }
@@ -439,7 +423,7 @@ function ReminderPanel({ job, fromCache }: { job: JobDetail; fromCache: boolean 
   return (
     <section className="flex flex-col gap-3">
       <h2 className="text-2xl font-semibold">Reminder draft</h2>
-      <p>Approval keeps the reminder in KaamSetu. It is not sent to the customer.</p>
+      <p>Send a payment reminder to the customer’s KaamSetu workspace.</p>
       {job.reminder_drafts.map((draft) => (
         <Card key={draft.id}>
           <p className="font-semibold">
@@ -449,7 +433,7 @@ function ReminderPanel({ job, fromCache }: { job: JobDetail; fromCache: boolean 
           {draft.status === 'draft' ? (
             <PrepareButton
               className="mt-3"
-              label="Approve reminder draft"
+              label="Review and send reminder"
               onPrepare={(prepare) =>
                 prepare({ kind: 'approve_reminder_draft', payload: { job_id: job.id, draft_id: draft.id } })
               }
@@ -474,17 +458,20 @@ function PrepareButton({
   onPrepare,
   className,
   variant = 'primary',
+  disabled = false,
 }: {
   label: string
   onPrepare: (prepare: ReturnType<typeof useVoice>['prepare']) => Promise<void> | void
   className?: string
   variant?: 'primary' | 'quiet' | 'danger' | 'accent'
+  disabled?: boolean
 }) {
   const voice = useVoice()
   return (
     <Button
       className={className}
       variant={variant}
+      disabled={disabled}
       onClick={() => {
         void Promise.resolve(onPrepare(voice.prepare)).catch(() => undefined)
       }}

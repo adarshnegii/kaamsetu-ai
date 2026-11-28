@@ -1,4 +1,4 @@
-import type { Locale, ProfileInput, Proposal } from '../../types/api'
+import type { CreateJobPayload, Locale, ProfileInput, Proposal } from '../../types/api'
 import type { ScreenContext } from './context'
 
 export type VoicePhase = 'idle' | 'listening' | 'processing' | 'speaking' | 'confirmation' | 'offline'
@@ -10,6 +10,7 @@ export type VoiceState = {
   screen: ScreenContext
   followUp: boolean
   profileInput: ProfileInput | null
+  requestInput: Partial<CreateJobPayload> | null
   clarification: { field: string; prompt: string } | null
   proposal: Proposal | null
   read: { speechText: string; outstandingPaise: number } | null
@@ -25,6 +26,7 @@ export const initialVoiceState: VoiceState = {
   screen: {},
   followUp: false,
   profileInput: null,
+  requestInput: null,
   clarification: null,
   proposal: null,
   read: null,
@@ -40,7 +42,7 @@ export type VoiceEvent =
   | { type: 'listening' }
   | { type: 'listen-stop' }
   | { type: 'processing' }
-  | { type: 'clarification'; field: string; prompt: string; profileInput: ProfileInput | null; followUp?: boolean }
+  | { type: 'clarification'; field: string; prompt: string; profileInput: ProfileInput | null; followUp?: boolean; requestInput?: Partial<CreateJobPayload> | null }
   | { type: 'proposal'; proposal: Proposal }
   | { type: 'read'; speechText: string; outstandingPaise: number }
   | { type: 'speaking' }
@@ -82,7 +84,7 @@ export function reduceVoice(state: VoiceState, event: VoiceEvent): VoiceState {
     case 'screen': {
       const same = state.screen.intent === event.screen.intent && state.screen.jobId === event.screen.jobId
       if (same) return { ...state, screen: event.screen }
-      return { ...state, screen: event.screen, followUp: false, profileInput: null, clarification: null }
+      return { ...state, screen: event.screen, followUp: false, profileInput: null, requestInput: null, clarification: null }
     }
     case 'locale':
       return { ...state, locale: event.locale }
@@ -101,6 +103,7 @@ export function reduceVoice(state: VoiceState, event: VoiceEvent): VoiceState {
         clarification: { field: event.field, prompt: event.prompt },
         proposal: keepProposal ? state.proposal : null,
         followUp: keepProposal ? false : (event.followUp ?? true),
+        requestInput: keepProposal ? state.requestInput : (event.requestInput ?? null),
         profileInput: keepProposal ? state.profileInput : event.profileInput,
         read: null,
         error: null,

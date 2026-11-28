@@ -75,6 +75,7 @@ export function isSameKolkataDay(left: string, right: string): boolean {
 export function formatWindow(start: string, end: string, businessNow: string | null): string {
   const sameDay = businessNow !== null && isSameKolkataDay(start, businessNow)
   const range = `${formatKolkataTime(start)} – ${formatKolkataTime(end)} IST`
+  if (!isSameKolkataDay(start, end)) return `${formatBusinessTime(start)} – ${formatBusinessTime(end)}`
   if (sameDay) return `Today, ${range}`
   const day = new Intl.DateTimeFormat('en-IN', {
     timeZone: 'Asia/Kolkata',
@@ -84,25 +85,23 @@ export function formatWindow(start: string, end: string, businessNow: string | n
   return `${day}, ${range}`
 }
 
-/** Today 17:00–20:00 in the simulated Asia/Kolkata calendar. */
-export function eveningWindow(businessNow: string): { start: string; end: string } {
-  const parts = kolkataParts(businessNow)
-  return {
-    start: istToUtcIso(parts.year, parts.month, parts.day, 17, 0),
-    end: istToUtcIso(parts.year, parts.month, parts.day, 20, 0),
-  }
-}
-
-export function slotOnRequestedDay(requestedStart: string, timeHhMm: string): string | null {
-  const match = /^(\d{2}):(\d{2})$/.exec(timeHhMm)
-  if (!match) return null
-  const hour = Number(match[1])
-  const minute = Number(match[2])
-  if (hour > 23 || minute > 59) return null
-  const parts = kolkataParts(requestedStart)
-  return istToUtcIso(parts.year, parts.month, parts.day, hour, minute)
-}
-
 export function isStrictlyAfter(laterIso: string, earlierIso: string): boolean {
   return Date.parse(laterIso) > Date.parse(earlierIso)
+}
+
+export function scheduledInstant(date: string, time: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time)) return null
+  const [year, month, day] = date.split('-').map(Number)
+  const [hour, minute] = time.split(':').map(Number)
+  if (year === undefined || month === undefined || day === undefined || hour === undefined || minute === undefined) return null
+  const iso = istToUtcIso(year, month, day, hour, minute)
+  const parts = kolkataParts(iso)
+  return parts.year === year && parts.month === month && parts.day === day &&
+    parts.hour === hour && parts.minute === minute ? iso : null
+}
+
+export function kolkataInputs(iso: string) {
+  const { year, month, day, hour, minute } = kolkataParts(iso)
+  const two = (value: number) => String(value).padStart(2, '0')
+  return { date: `${year}-${two(month)}-${two(day)}`, time: `${two(hour)}:${two(minute)}` }
 }

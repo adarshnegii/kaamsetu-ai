@@ -67,6 +67,9 @@ def clock_view(connection):
     return {"mode": "simulated", "business_now": business_now(connection), "timezone": "Asia/Kolkata"}
 
 def business_now(connection):
+    provider = connection.get_execution_options().get("business_clock")
+    if provider is not None:
+        return provider()
     return db.one(connection, db.clock, id=db.CLOCK_ID).business_now
 
 def pick(row, *fields):

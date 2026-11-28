@@ -7,6 +7,7 @@ import type { VoiceEvent } from './machine'
 import type {
   ActionRequest,
   ConfirmResponse,
+  CreateJobPayload,
   InterpretRequest,
   InterpretResponse,
   Proposal,
@@ -47,7 +48,9 @@ export async function executeInterpret(
         field: response.field,
         prompt,
         profileInput: profileInputFromPartial(input.screenIntent, response.partial_payload),
-        followUp: guidance ? false : true,
+        requestInput: input.screenIntent === 'create_job' && response.partial_payload
+          ? response.partial_payload as Partial<CreateJobPayload> : null,
+        followUp: !guidance,
       })
       input.announce(prompt)
       return { retry: false, requestSent: true, stale: false }

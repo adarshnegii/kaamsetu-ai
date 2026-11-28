@@ -42,6 +42,7 @@ export class DemoWorld {
   lastConfirm: unknown = null
   lastInterpret: { text: string; context: unknown; locale: string } | null = null
   private profiles = new Map<string, WorkerProfile>()
+  private notifications: { id: string; job_id: string; customer_id: string; worker_name: string; amount_paise: number; created_at: string }[] = []
   private jobs = new Map<string, JobDetail>()
   private proposals = new Map<string, ProposalRecord>()
   private idempotency = new Map<string, Stored>()
@@ -104,7 +105,7 @@ export class DemoWorld {
     query: URLSearchParams,
   ): { status: number; body: unknown } {
     if (method === 'GET' && path === '/ready') return ok({ status: 'ready' })
-    if (method === 'GET' && path === '/demo/clock') return ok(this.clockBody())
+    if (method === 'GET' && path === '/time') return ok(this.clockBody())
     if (method === 'GET' && path === '/demo/identities') return ok({ items: IDENTITIES })
 
     const profileMatch = /^\/workers\/([^/]+)\/profile$/.exec(path)
@@ -114,6 +115,10 @@ export class DemoWorld {
     if (!actor) return error(401, 'invalid_identity', 'Choose a valid demo identity.')
 
     if (method === 'GET' && path === '/jobs') return ok(this.listJobs(actor, query))
+    if (method === 'GET' && path === '/notifications') {
+      if (actor.role !== 'customer') return error(403, 'forbidden', 'Notifications are for customers.')
+      return ok({ items: this.notifications.filter((item) => item.customer_id === actor.id) })
+    }
     if (method === 'GET' && path === '/earnings') return this.earnings(actor, query)
     const jobMatch = /^\/jobs\/([^/]+)$/.exec(path)
     if (method === 'GET' && jobMatch) return this.readJob(decodeURIComponent(jobMatch[1] ?? ''), actor)
@@ -433,8 +438,9 @@ export class DemoWorld {
         payload.service_area as JobDetail['service_area'],
         '2026-11-28T09:00:00.000Z',
       )
-      job.requested_start_at = String(payload.requested_start_at)
-      job.requested_end_at = String(payload.requested_end_at)
+      job.requested_start_at = payload.schedule_mode === 'immediate' ? this.clock : String(payload.requested_start_at)
+      job.requested_end_at = payload.schedule_mode === 'immediate'
+        ? new Date(Date.parse(this.clock) + 3 * 60 * 60_000).toISOString() : String(payload.requested_end_at)
       job.customer_id = actor.id
       this.jobs.set(id, job)
       return finish({ job_id: id, status: 'requested', version: 1 })
@@ -572,6 +578,11 @@ export class DemoWorld {
       const draft = job.reminder_drafts.find((item) => item.id === payload.draft_id)
       if (!draft) return error(404, 'not_found', 'Draft not found.')
       draft.status = 'approved'
+      this.notifications.push({
+        id: `notification_${this.notifications.length + 1}`,
+        job_id: job.id, customer_id: job.customer_id, worker_name: actor.display_name,
+        amount_paise: draft.amount_paise, created_at: this.clock,
+      })
       job.version += 1
       return finish({ job_id: job.id, draft_id: draft.id, status: 'approved', version: job.version })
     }
@@ -613,7 +624,7 @@ export class DemoWorld {
   }
 
   private clockBody() {
-    return { mode: 'simulated', business_now: this.clock, timezone: 'Asia/Kolkata' }
+    return { mode: 'real', business_now: this.clock, timezone: 'Asia/Kolkata' }
   }
 }
 
@@ -734,7 +745,7 @@ function summaryFor(kind: string, payload: Record<string, unknown>): string {
   if (kind === 'reverse_cash') return 'Reverse this cash receipt?'
   if (kind === 'submit_review') return 'Submit this review?'
   if (kind === 'create_reminder_draft') return 'Create a reminder draft?'
-  if (kind === 'approve_reminder_draft') return 'Approve this reminder draft?'
+  if (kind === 'approve_reminder_draft') return 'Send this reminder in KaamSetu?'
   if (kind === 'publish_profile') return 'Publish this profile?'
   if (kind === 'create_job') return 'Create this service request?'
   if (kind === 'propose_slot') return 'Propose this time?'

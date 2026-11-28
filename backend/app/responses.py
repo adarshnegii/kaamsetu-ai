@@ -22,7 +22,7 @@ class Ready(Model):
 
 
 class Clock(Model):
-    mode: Literal["simulated"]
+    mode: Literal["simulated", "real"]
     business_now: str
     timezone: Literal["Asia/Kolkata"]
 
@@ -135,3 +135,15 @@ class Earnings(Model):
     net_cash_paise: int
     items: list[Earning]
     next_cursor: str | None
+
+
+class Notification(Model):
+    id: str
+    job_id: str
+    worker_name: str
+    amount_paise: int
+    created_at: str
+
+
+class Notifications(Model):
+    items: list[Notification]

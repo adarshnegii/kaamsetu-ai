@@ -62,7 +62,7 @@ export function describeConfirm(kind: string, result: Record<string, unknown>): 
   if (kind === 'complete_job') return 'Job marked complete.'
   if (kind === 'submit_review') return 'Review saved.'
   if (kind === 'create_reminder_draft') return 'Reminder draft saved in the app. Nothing was sent.'
-  if (kind === 'approve_reminder_draft') return 'Reminder draft approved. It stays in KaamSetu and is not sent.'
+  if (kind === 'approve_reminder_draft') return 'Reminder sent to the customer’s KaamSetu workspace.'
   return 'Confirmed.'
 }
 

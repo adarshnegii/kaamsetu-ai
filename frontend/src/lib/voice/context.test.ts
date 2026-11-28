@@ -97,7 +97,7 @@ describe('buildInterpretContext', () => {
 describe('continuationGuidance', () => {
   it('keeps profile follow-ups and sends unfinished job requests to the form', () => {
     expect(continuationGuidance('availability', 'publish_profile')).toBeNull()
-    expect(continuationGuidance('description', 'create_job')).toBe(JOB_FORM_GUIDANCE)
+    expect(continuationGuidance('description', 'create_job')).toBeNull()
     expect(continuationGuidance('description', undefined)).toBe(JOB_FORM_GUIDANCE)
     expect(continuationGuidance('amount_paise', 'propose_quote')).toBeNull()
   })

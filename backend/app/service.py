@@ -94,7 +94,7 @@ def prepare(connection, actor, kind, payload, replaces=None):
         ensure_version(replaces, version)
     prepared = HANDLERS[kind](action, payload)
     proposal = Proposal(
-        id=db.new_id("proposal"), kind=kind, payload=payload.model_dump(mode="json"),
+        id=db.new_id("proposal"), kind=kind, payload=payload.model_dump(mode="json", exclude_unset=True),
         target_version=version, expires_at=db.stamp(db.instant(action.time) + timedelta(minutes=30)),
         summary=prepared.summary,
     )

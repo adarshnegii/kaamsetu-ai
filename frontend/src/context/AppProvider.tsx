@@ -96,6 +96,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const refreshClock = useCallback(async () => {
     try {
       const next = await client.clock()
+      clockRef.current = next
       setClock(next)
       setClockSource(navigator.onLine ? 'live' : 'cached')
       await writeClock(next).catch(() => undefined)
@@ -183,6 +184,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       cancelled = true
     }
   }, [client, commitActor, readyAttempt, refreshClock])
+
+  useEffect(() => {
+    if (!online || readiness !== 'ready') return
+    const timer = window.setInterval(() => { void refreshClock() }, 30_000)
+    return () => window.clearInterval(timer)
+  }, [online, readiness, refreshClock])
 
   useEffect(() => {
     const onOnline = () => {
