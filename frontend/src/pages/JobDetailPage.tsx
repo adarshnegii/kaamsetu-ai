@@ -420,6 +420,10 @@ function ReviewPanel({ job }: { job: JobDetail }) {
 
 function ReminderPanel({ job, fromCache }: { job: JobDetail; fromCache: boolean }) {
   const outstanding = job.outstanding_paise ?? 0
+  // Drafts are oldest first; each new draft changes the job version.
+  const latest = job.reminder_drafts.at(-1)
+  const currentDraft =
+    latest?.status === 'draft' && outstanding > 0 && latest.amount_paise === outstanding ? latest : null
   return (
     <section className="flex flex-col gap-3">
       <h2 className="text-2xl font-semibold">Reminder draft</h2>
@@ -430,7 +434,15 @@ function ReminderPanel({ job, fromCache }: { job: JobDetail; fromCache: boolean 
             {draft.status === 'approved' ? 'Approved' : 'Draft'} · {formatInr(draft.amount_paise)}
           </p>
           <p className="mt-2">{fromCache && draft.text === '' ? 'Reminder text is hidden offline.' : draft.text}</p>
-          {draft.status === 'draft' ? (
+          {draft.status === 'draft' && draft !== currentDraft ? (
+            <p className="mt-2 font-semibold text-amberInk">
+              Outdated draft. This reminder cannot be sent.
+              {draft === latest && outstanding > 0
+                ? ` Prepare a new draft for ${formatInr(outstanding)}.`
+                : null}
+            </p>
+          ) : null}
+          {draft === currentDraft && !fromCache ? (
             <PrepareButton
               className="mt-3"
               label="Review and send reminder"
